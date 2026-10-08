@@ -11,8 +11,7 @@ import {
   deleteLink,
   moveLink,
   toggleFeatured,
-  incrementClicks,
-  resetToDefault
+  incrementClicks
 } from './storage.js';
 import { fetchLinkPreview } from './services/linkPreview.js';
 import { getVisitorLocation, recordClickEvent, getGeoStats } from './services/geoAnalytics.js';
@@ -41,8 +40,6 @@ export function initElements() {
   elements.statVisitorGeo = document.getElementById('stat-visitor-geo');
   elements.viewModeSplit = document.getElementById('view-mode-split');
   elements.viewModePublic = document.getElementById('view-mode-public');
-  elements.viewModeAdmin = document.getElementById('view-mode-admin');
-  elements.btnResetData = document.getElementById('btn-reset-data');
 
   // Hero Section
   elements.heroTitle = document.getElementById('hero-title');
@@ -682,20 +679,14 @@ function handleAdminAction(action, id) {
   }
 }
 
-/**
- * Set View Mode (Split, Public Only, Admin Only)
- */
 function setViewMode(mode) {
   state.viewMode = mode;
   elements.viewModeSplit.classList.toggle('active', mode === 'split');
   elements.viewModePublic.classList.toggle('active', mode === 'public');
-  elements.viewModeAdmin.classList.toggle('active', mode === 'admin');
 
   elements.appWrapper.classList.remove('view-public-only', 'view-admin-only');
   if (mode === 'public') {
     elements.appWrapper.classList.add('view-public-only');
-  } else if (mode === 'admin') {
-    elements.appWrapper.classList.add('view-admin-only');
   }
   resetPhoneScroll();
 }
@@ -841,25 +832,6 @@ function initEventListeners() {
   // View Mode Controls
   elements.viewModeSplit.addEventListener('click', () => setViewMode('split'));
   elements.viewModePublic.addEventListener('click', () => setViewMode('public'));
-  elements.viewModeAdmin.addEventListener('click', () => setViewMode('admin'));
-
-  // Reset to Default Demo Data
-  elements.btnResetData.addEventListener('click', () => {
-    showConfirmModal({
-      title: 'RESET ALL DATA',
-      message: 'Restore all official links, categories, and profile metadata to factory defaults?',
-      confirmText: 'RESET TO DEFAULTS',
-      confirmColor: 'yellow',
-      onConfirm: () => {
-        resetToDefault();
-        state.links = getLinks();
-        state.profile = getProfile();
-        resetAdminForm();
-        refreshUI();
-        showToast('Reset to official defaults!', 'info');
-      }
-    });
-  });
 }
 
 /**

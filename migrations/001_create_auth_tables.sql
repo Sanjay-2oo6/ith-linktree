@@ -40,9 +40,13 @@ ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE admin_sessions ENABLE ROW LEVEL SECURITY;
 
 -- Create RLS policies
--- Nobody can access admin_users via anon key
-CREATE POLICY "No public access to admin_users" ON admin_users
-  AS RESTRICTIVE FOR ALL USING (false);
+-- Allow SELECT for login (unauthenticated users need to query email/password for login)
+CREATE POLICY "Allow public login query" ON admin_users
+  FOR SELECT USING (true);
+
+-- Restrict INSERT, UPDATE, DELETE to service role only
+CREATE POLICY "Restrict admin_users modifications" ON admin_users
+  AS RESTRICTIVE FOR INSERT, UPDATE, DELETE USING (false);
 
 -- Nobody can access audit_logs via anon key
 CREATE POLICY "No public access to audit_logs" ON audit_logs
@@ -58,3 +62,76 @@ CREATE INDEX IF NOT EXISTS audit_logs_admin_id_idx ON audit_logs(admin_id);
 CREATE INDEX IF NOT EXISTS audit_logs_timestamp_idx ON audit_logs(timestamp DESC);
 CREATE INDEX IF NOT EXISTS admin_sessions_admin_id_idx ON admin_sessions(admin_id);
 CREATE INDEX IF NOT EXISTS admin_sessions_expires_at_idx ON admin_sessions(expires_at);
+
+-- ============================================================================
+-- LINKTREE DATA TABLES
+-- ============================================================================
+
+-- Create links table
+CREATE TABLE IF NOT EXISTS links (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  description TEXT,
+  icon TEXT DEFAULT 'fa-solid fa-link',
+  display_order INTEGER DEFAULT 0,
+  active BOOLEAN DEFAULT true,
+  featured BOOLEAN DEFAULT false,
+  platform TEXT DEFAULT 'Website',
+  category TEXT DEFAULT 'WEB',
+  clicks INTEGER DEFAULT 0,
+  admin_id UUID REFERENCES admin_users(id) ON DELETE CASCADE,
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Create link_clicks table
+CREATE TABLE IF NOT EXISTS link_clicks (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  link_id UUID REFERENCES links(id) ON DELETE CASCADE,
+  clicked_at TIMESTAMP DEFAULT NOW(),
+  ip_address INET,
+  country TEXT,
+  city TEXT
+);
+
+-- Create admin_stats table
+CREATE TABLE IF NOT EXISTS admin_stats (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  admin_id UUID REFERENCES admin_users(id) ON DELETE CASCADE UNIQUE,
+  total_clicks BIGINT DEFAULT 0,
+  total_links INTEGER DEFAULT 0,
+  last_updated TIMESTAMP DEFAULT NOW()
+);
+
+-- Enable RLS on new tables
+ALTER TABLE links ENABLE ROW LEVEL SECURITY;
+ALTER TABLE link_clicks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE admin_stats ENABLE ROW LEVEL SECURITY;
+
+-- links: Allow public SELECT
+DROP POLICY IF EXISTS "Allow public read links" ON links;
+CREATE POLICY "Allow public read links" ON links FOR SELECT USING (true);
+
+-- links: Restrict modifications to service role
+DROP POLICY IF EXISTS "Restrict links modifications" ON links;
+CREATE POLICY "Restrict links modifications" ON links AS RESTRICTIVE FOR ALL USING (false) WITH CHECK (false);
+
+-- link_clicks: Allow public INSERT (click tracking)
+DROP POLICY IF EXISTS "Allow public click tracking" ON link_clicks;
+CREATE POLICY "Allow public click tracking" ON link_clicks FOR INSERT WITH CHECK (true);
+
+-- link_clicks: Restrict all other ops to service role
+DROP POLICY IF EXISTS "Restrict link_clicks access" ON link_clicks;
+CREATE POLICY "Restrict link_clicks access" ON link_clicks AS RESTRICTIVE FOR SELECT USING (false);
+
+-- admin_stats: No public access
+DROP POLICY IF EXISTS "No public access to admin_stats" ON admin_stats;
+CREATE POLICY "No public access to admin_stats" ON admin_stats AS RESTRICTIVE FOR ALL USING (false) WITH CHECK (false);
+
+-- Indexes for new tables
+CREATE INDEX IF NOT EXISTS links_admin_id_idx ON links(admin_id);
+CREATE INDEX IF NOT EXISTS links_display_order_idx ON links(display_order);
+CREATE INDEX IF NOT EXISTS link_clicks_link_id_idx ON link_clicks(link_id);
+CREATE INDEX IF NOT EXISTS link_clicks_clicked_at_idx ON link_clicks(clicked_at DESC);
+CREATE INDEX IF NOT EXISTS admin_stats_admin_id_idx ON admin_stats(admin_id);

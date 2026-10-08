@@ -274,14 +274,10 @@ async function runTests() {
   console.log('\n--- TEST GROUP 12: VIEW MODES ---');
   const appWrapper = document.getElementById('app-wrapper');
   const btnPublic = document.getElementById('view-mode-public');
-  const btnAdmin = document.getElementById('view-mode-admin');
   const btnSplit = document.getElementById('view-mode-split');
 
   btnPublic.click();
   assert(appWrapper.classList.contains('view-public-only'), 'Switched to Public Hub only view');
-
-  btnAdmin.click();
-  assert(appWrapper.classList.contains('view-admin-only'), 'Switched to Admin Console only view');
 
   btnSplit.click();
   assert(!appWrapper.classList.contains('view-public-only') && !appWrapper.classList.contains('view-admin-only'), 'Switched back to Split View');
