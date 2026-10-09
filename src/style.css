@@ -22,6 +22,22 @@
   --font-mono: 'JetBrains Mono', monospace;
 }
 
+/**
+ * Z-Index Stacking Order (Layering)
+ * Prevents pointer-event gaps and unintended overlays during transitions.
+ * 
+ * - 9999: Modal backdrop (brutal-modal-backdrop) — highest priority, covers all
+ * - 1000: Toast notifications — visible above most UI
+ * - 100: Admin sidebar drawer (tablet/mobile) — above overlay, below modals
+ * - 99: Sidebar overlay (sidebar-overlay) — dismisses drawer on click
+ * - 98: Hamburger menu button — always accessible
+ * - auto/default: All other content (forms, links, main stage)
+ * 
+ * Important: When adding new overlays or popups, use a z-index value
+ * between existing layers (e.g., 500 for popovers) rather than adding
+ * new entries at the extremes.
+ */
+
 /* CSS Reset & Global Base */
 *, *::before, *::after {
   box-sizing: border-box;
@@ -1846,6 +1862,13 @@ body.device-desktop { --current-device: 'desktop'; }
 
   .admin-sidebar-wrapper {
     position: relative;
+    left: auto;
+    top: auto;
+    width: auto;
+    height: auto;
+    transform: translateX(0) !important;
+    transition: none;
+    z-index: auto;
   }
 
   .admin-sidebar {
@@ -1932,7 +1955,7 @@ body.device-desktop { --current-device: 'desktop'; }
 }
 
 /* ========== MOBILE (< 768px) ========== */
-@media (max-width: 767px) {
+@media (max-width: 768px) {
   /* Mobile: show hamburger, show FAB, sidebar hidden by default */
   .hamburger-menu {
     display: flex;

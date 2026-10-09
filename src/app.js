@@ -784,16 +784,28 @@ function handleDeviceChange(newDevice) {
   document.body.classList.remove('device-desktop', 'device-tablet', 'device-mobile');
   document.body.classList.add(`device-${newDevice}`);
 
-  // Close sidebar when transitioning to desktop (sidebar should be always visible on desktop)
+  // Reset sidebar state for desktop (sidebar always visible, no drawer)
   if (newDevice === 'desktop') {
     closeSidebar();
-    elements.sidebarWrapper?.classList.remove('sidebar-hidden');
+    if (elements.sidebarWrapper) {
+      elements.sidebarWrapper.classList.remove('sidebar-hidden');
+      // Force immediate position reset to prevent race conditions with media queries
+      elements.sidebarWrapper.style.position = 'relative';
+      elements.sidebarWrapper.style.left = 'auto';
+      elements.sidebarWrapper.style.top = 'auto';
+      elements.sidebarWrapper.style.transform = 'translateX(0)';
+    }
   }
 
-  // Initialize sidebar visibility based on device
+  // Initialize sidebar visibility based on device (tablet/mobile: hidden by default)
   if (newDevice === 'mobile' || newDevice === 'tablet') {
-    // On tablet/mobile, sidebar starts hidden
     closeSidebar();
+    if (elements.sidebarWrapper) {
+      // Reset inline styles to allow media query styles to apply
+      elements.sidebarWrapper.style.position = '';
+      elements.sidebarWrapper.style.left = '';
+      elements.sidebarWrapper.style.top = '';
+    }
   }
 
   // Update view mode if it's no longer applicable
@@ -823,6 +835,12 @@ function initEventListeners() {
   if (elements.mobileAdminFab) {
     elements.mobileAdminFab.addEventListener('click', () => {
       if (state.viewMode === 'public') {
+        // Check authentication before allowing admin mode
+        if (!isAuthenticated()) {
+          showToast('Session expired. Please log in.', 'error');
+          window.location.href = '/admin';
+          return;
+        }
         setViewMode('admin');
         openSidebar();
       } else {
