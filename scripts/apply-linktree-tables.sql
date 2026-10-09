@@ -1,0 +1,75 @@
+-- Apply new linktree data tables to Supabase
+-- This script adds links, link_clicks, and admin_stats tables with RLS policies
+
+-- ============================================================================
+-- LINKTREE DATA TABLES
+-- ============================================================================
+
+-- Create links table
+CREATE TABLE IF NOT EXISTS links (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  description TEXT,
+  icon TEXT DEFAULT 'fa-solid fa-link',
+  display_order INTEGER DEFAULT 0,
+  active BOOLEAN DEFAULT true,
+  featured BOOLEAN DEFAULT false,
+  platform TEXT DEFAULT 'Website',
+  category TEXT DEFAULT 'WEB',
+  clicks INTEGER DEFAULT 0,
+  admin_id UUID REFERENCES admin_users(id) ON DELETE CASCADE,
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Create link_clicks table
+CREATE TABLE IF NOT EXISTS link_clicks (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  link_id UUID REFERENCES links(id) ON DELETE CASCADE,
+  clicked_at TIMESTAMP DEFAULT NOW(),
+  ip_address INET,
+  country TEXT,
+  city TEXT
+);
+
+-- Create admin_stats table
+CREATE TABLE IF NOT EXISTS admin_stats (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  admin_id UUID REFERENCES admin_users(id) ON DELETE CASCADE UNIQUE,
+  total_clicks BIGINT DEFAULT 0,
+  total_links INTEGER DEFAULT 0,
+  last_updated TIMESTAMP DEFAULT NOW()
+);
+
+-- Enable RLS on new tables
+ALTER TABLE links ENABLE ROW LEVEL SECURITY;
+ALTER TABLE link_clicks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE admin_stats ENABLE ROW LEVEL SECURITY;
+
+-- links: Allow public SELECT
+DROP POLICY IF EXISTS "Allow public read links" ON links;
+CREATE POLICY "Allow public read links" ON links FOR SELECT USING (true);
+
+-- links: Restrict modifications to service role
+DROP POLICY IF EXISTS "Restrict links modifications" ON links;
+CREATE POLICY "Restrict links modifications" ON links AS RESTRICTIVE FOR ALL USING (false) WITH CHECK (false);
+
+-- link_clicks: Allow public INSERT (click tracking)
+DROP POLICY IF EXISTS "Allow public click tracking" ON link_clicks;
+CREATE POLICY "Allow public click tracking" ON link_clicks FOR INSERT WITH CHECK (true);
+
+-- link_clicks: Restrict all other ops to service role
+DROP POLICY IF EXISTS "Restrict link_clicks access" ON link_clicks;
+CREATE POLICY "Restrict link_clicks access" ON link_clicks AS RESTRICTIVE FOR SELECT USING (false);
+
+-- admin_stats: No public access
+DROP POLICY IF EXISTS "No public access to admin_stats" ON admin_stats;
+CREATE POLICY "No public access to admin_stats" ON admin_stats AS RESTRICTIVE FOR ALL USING (false) WITH CHECK (false);
+
+-- Indexes for new tables
+CREATE INDEX IF NOT EXISTS links_admin_id_idx ON links(admin_id);
+CREATE INDEX IF NOT EXISTS links_display_order_idx ON links(display_order);
+CREATE INDEX IF NOT EXISTS link_clicks_link_id_idx ON link_clicks(link_id);
+CREATE INDEX IF NOT EXISTS link_clicks_clicked_at_idx ON link_clicks(clicked_at DESC);
+CREATE INDEX IF NOT EXISTS admin_stats_admin_id_idx ON admin_stats(admin_id);

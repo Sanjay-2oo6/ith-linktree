@@ -19,6 +19,7 @@ import { getSupabaseUrl, setSupabaseUrl } from './config.js';
 import { isSupabaseConnected, syncLinkToRemote, deleteRemoteLink, fetchRemoteLinks } from './services/supabaseClient.js';
 import { isAuthenticated, getCurrentAdmin, logout, logAuditEvent } from './services/auth.js';
 import { createLoginPage, attachLoginHandlers, removeLoginPage } from './ui/loginPage.js';
+import { initDeviceDetector, getCurrentDevice, onDeviceChange } from './services/deviceDetector.js';
 
 // Application State
 const state = {
@@ -27,13 +28,19 @@ const state = {
   searchQuery: '',
   selectedCategory: 'ALL',
   editingLinkId: null,
-  viewMode: 'split' // 'split' | 'public' | 'admin'
+  viewMode: 'split', // 'split' | 'public'
+  device: 'desktop', // 'desktop' | 'tablet' | 'mobile'
+  sidebarOpen: true // Sidebar open state on tablet/mobile
 };
 
 export const elements = {};
 
 export function initElements() {
   elements.appWrapper = document.getElementById('app-wrapper');
+  elements.hamburgerMenu = document.getElementById('hamburger-menu');
+  elements.mobileAdminFab = document.getElementById('mobile-admin-fab');
+  elements.sidebarWrapper = document.getElementById('admin-sidebar-wrapper');
+  elements.sidebarOverlay = document.getElementById('sidebar-overlay');
   elements.tickerActiveLinks = document.getElementById('stat-active-links');
   elements.tickerTotalClicks = document.getElementById('stat-total-clicks');
   elements.tickerPlatforms = document.getElementById('stat-platforms');
@@ -680,21 +687,151 @@ function handleAdminAction(action, id) {
 }
 
 function setViewMode(mode) {
-  state.viewMode = mode;
-  elements.viewModeSplit.classList.toggle('active', mode === 'split');
-  elements.viewModePublic.classList.toggle('active', mode === 'public');
+  // On mobile, 'split' is not applicable - show 'public' or 'admin'
+  if (state.device === 'mobile') {
+    if (mode === 'split' || mode === 'admin') {
+      state.viewMode = 'admin';
+    } else {
+      state.viewMode = 'public';
+    }
+  } else if (state.device === 'tablet') {
+    // On tablet, 'admin' only mode isn't ideal, so 'admin' request becomes split with sidebar open
+    if (mode === 'admin') {
+      state.viewMode = 'split';
+      openSidebar();
+    } else {
+      state.viewMode = mode; // 'split' or 'public'
+    }
+  } else {
+    // Desktop: allow all modes
+    state.viewMode = mode;
+  }
 
+  // Update UI
+  elements.viewModeSplit.classList.toggle('active', state.viewMode === 'split');
+  elements.viewModePublic.classList.toggle('active', state.viewMode === 'public');
+
+  // Apply layout classes
   elements.appWrapper.classList.remove('view-public-only', 'view-admin-only');
-  if (mode === 'public') {
+  if (state.viewMode === 'public') {
     elements.appWrapper.classList.add('view-public-only');
   }
+
+  // Close sidebar if switching to public on mobile
+  if (state.viewMode === 'public' && state.device === 'mobile') {
+    closeSidebar();
+  }
+
   resetPhoneScroll();
+}
+
+/**
+ * Open Sidebar on Tablet/Mobile
+ */
+function openSidebar() {
+  state.sidebarOpen = true;
+  if (elements.sidebarWrapper) {
+    elements.sidebarWrapper.classList.remove('sidebar-hidden');
+  }
+  if (elements.sidebarOverlay) {
+    elements.sidebarOverlay.classList.add('sidebar-overlay-active');
+  }
+  if (elements.hamburgerMenu) {
+    elements.hamburgerMenu.classList.add('active');
+  }
+  // Prevent body scroll when sidebar is open on mobile
+  if (state.device === 'mobile') {
+    document.body.style.overflow = 'hidden';
+  }
+}
+
+/**
+ * Close Sidebar on Tablet/Mobile
+ */
+function closeSidebar() {
+  state.sidebarOpen = false;
+  if (elements.sidebarWrapper) {
+    elements.sidebarWrapper.classList.add('sidebar-hidden');
+  }
+  if (elements.sidebarOverlay) {
+    elements.sidebarOverlay.classList.remove('sidebar-overlay-active');
+  }
+  if (elements.hamburgerMenu) {
+    elements.hamburgerMenu.classList.remove('active');
+  }
+  // Re-enable body scroll
+  document.body.style.overflow = '';
+}
+
+/**
+ * Toggle Sidebar on Tablet/Mobile
+ */
+function toggleSidebar() {
+  if (state.sidebarOpen) {
+    closeSidebar();
+  } else {
+    openSidebar();
+  }
+}
+
+/**
+ * Handle Device Change
+ */
+function handleDeviceChange(newDevice) {
+  state.device = newDevice;
+
+  // Update body class for device type
+  document.body.classList.remove('device-desktop', 'device-tablet', 'device-mobile');
+  document.body.classList.add(`device-${newDevice}`);
+
+  // Close sidebar when transitioning to desktop (sidebar should be always visible on desktop)
+  if (newDevice === 'desktop') {
+    closeSidebar();
+    elements.sidebarWrapper?.classList.remove('sidebar-hidden');
+  }
+
+  // Initialize sidebar visibility based on device
+  if (newDevice === 'mobile' || newDevice === 'tablet') {
+    // On tablet/mobile, sidebar starts hidden
+    closeSidebar();
+  }
+
+  // Update view mode if it's no longer applicable
+  if (newDevice === 'mobile' && state.viewMode === 'split') {
+    setViewMode('public');
+  }
+
+  // Re-render to ensure proper layout
+  refreshUI();
 }
 
 /**
  * Initialize Event Listeners
  */
 function initEventListeners() {
+  // Hamburger Menu Toggle
+  if (elements.hamburgerMenu) {
+    elements.hamburgerMenu.addEventListener('click', toggleSidebar);
+  }
+
+  // Sidebar Overlay Click to Close
+  if (elements.sidebarOverlay) {
+    elements.sidebarOverlay.addEventListener('click', closeSidebar);
+  }
+
+  // Mobile Admin FAB Toggle
+  if (elements.mobileAdminFab) {
+    elements.mobileAdminFab.addEventListener('click', () => {
+      if (state.viewMode === 'public') {
+        setViewMode('admin');
+        openSidebar();
+      } else {
+        setViewMode('public');
+        closeSidebar();
+      }
+    });
+  }
+
   // Studio Navigation Tabs Switching
   const studioTabBtns = document.querySelectorAll('.studio-tab-btn');
   studioTabBtns.forEach(btn => {
@@ -839,6 +976,17 @@ function initEventListeners() {
  */
 export function init() {
   initElements();
+  
+  // Initialize device detector
+  const cleanupDeviceDetector = initDeviceDetector();
+  state.device = getCurrentDevice();
+  
+  // Set initial device class on body
+  document.body.classList.add(`device-${state.device}`);
+  
+  // Listen for device changes
+  onDeviceChange(handleDeviceChange);
+
   state.profile = getProfile();
   state.links = getLinks();
 
@@ -881,6 +1029,9 @@ export function init() {
       }
     });
   }
+
+  // Return cleanup function
+  return cleanupDeviceDetector;
 }
 
 export { state };
@@ -912,7 +1063,7 @@ function showLoginPage() {
   const body = document.body;
   body.innerHTML = createLoginPage();
   attachLoginHandlers(() => {
-    init(); // Reinitialize app after login
+    // Login was successful, page will reload in loginPage.js
   });
 }
 

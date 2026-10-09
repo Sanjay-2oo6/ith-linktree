@@ -89,17 +89,12 @@ export function attachLoginHandlers(onLoginSuccess) {
 
       if (result.success) {
         showError(''); // Clear error
-        console.log('✅ Login successful');
+        console.log('✅ Login successful, token stored in sessionStorage');
         
-        // Call success callback
-        if (onLoginSuccess) {
-          onLoginSuccess(result.token);
-        }
-
-        // Reload or navigate
+        // Reload page so handleRouting() sees authenticated user and shows admin console
         setTimeout(() => {
-          window.location.href = '/admin';
-        }, 500);
+          window.location.reload();
+        }, 300);
       } else {
         showError(result.error || 'Login failed');
         submitBtn.disabled = false;

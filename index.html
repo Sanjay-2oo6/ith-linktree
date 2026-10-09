@@ -43,6 +43,13 @@
     </div>
 
     <div class="ticker-controls">
+      <!-- Hamburger Menu Button (Tablet/Mobile) -->
+      <button type="button" class="hamburger-menu" id="hamburger-menu" title="Toggle admin sidebar" aria-label="Toggle menu" aria-expanded="false">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+
       <!-- Layout Mode Selectors -->
       <button type="button" class="view-mode-pill active" id="view-mode-split" title="View Console & Hub side by side">
         <i class="fa-solid fa-table-columns"></i> SPLIT
@@ -58,9 +65,13 @@
        ====================================================================== -->
   <main class="app-wrapper" id="app-wrapper">
 
+    <!-- Sidebar Overlay (for mobile/tablet when sidebar is open) -->
+    <div class="sidebar-overlay" id="sidebar-overlay"></div>
+
     <!-- ====================================================================
          BLOCK 2: LEFT SIDEBAR (ADMIN CONSOLE / NAVIGATION)
          ==================================================================== -->
+    <div class="admin-sidebar-wrapper" id="admin-sidebar-wrapper">
     <aside class="admin-sidebar" id="admin-sidebar" aria-label="Admin Console">
       
       <!-- Top Yellow Header Box -->
@@ -258,6 +269,7 @@
       </div>
 
     </aside>
+    </div>
 
     <!-- ====================================================================
          RIGHT MAIN STAGE — PUBLIC LINK HUB
@@ -422,6 +434,11 @@
 
   <!-- Toast Notification Container -->
   <div id="toast-container" role="status" aria-live="polite"></div>
+
+  <!-- Mobile Admin Floating Action Button (FAB) -->
+  <button type="button" class="mobile-admin-fab" id="mobile-admin-fab" title="Toggle admin console on mobile" aria-label="Admin">
+    <i class="fa-solid fa-sliders"></i>
+  </button>
 
   <!-- Main JavaScript Application -->
   <script type="module" src="/src/app.js"></script>

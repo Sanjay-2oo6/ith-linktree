@@ -1,0 +1,8 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    "Admin users restrictive policy syntax — The existing policy on admin_users uses `AS RESTRICTIVE FOR INSERT, UPDATE, DELETE USING (false)`, which is non-standard. Standard syntax is `AS RESTRICTIVE FOR ALL USING (false) WITH CHECK (false)`. This policy was not modified and will not re-execute if the migration is rerun (no DROP POLICY IF EXISTS protection). This is a pre-existing issue, not introduced by this change.",
+    "Link clicks restrictive policy misses SELECT in restrictive block — The link_clicks table has a permissive INSERT policy and a separate restrictive SELECT policy. However, if another statement type (UPDATE, DELETE) is attempted, it will fall through without a restrictive check and may default to allow. Best practice is to combine all restrictive operations in one policy or ensure UPDATE/DELETE are explicitly blocked."
+  ],
+  "reviewDoc": "d:\\ITHub\\ITH_LINKTREE\\.agents\\tasks\\review.md"
+}

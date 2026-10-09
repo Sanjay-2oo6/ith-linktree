@@ -40,7 +40,13 @@ export async function login(email, password) {
       .eq('email', email)
       .single();
 
-    if (queryError || !adminUser) {
+    if (queryError) {
+      console.error('Query error:', queryError);
+      return { success: false, error: 'Invalid email or password' };
+    }
+    
+    if (!adminUser) {
+      console.error('No user found with email:', email);
       return { success: false, error: 'Invalid email or password' };
     }
 
