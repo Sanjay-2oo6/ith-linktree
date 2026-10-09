@@ -1,5 +1,6 @@
 /**
- * Neo-Brutalist Link Hub & Admin Console — Main Application Logic
+ * Neo-Brutalist Link Hub — Main Application Logic
+ * Refactored for clean separation between public and admin views
  */
 
 import { detectPlatformFromUrl } from './detector.js';
@@ -18,8 +19,8 @@ import { getVisitorLocation, recordClickEvent, getGeoStats } from './services/ge
 import { getSupabaseUrl, setSupabaseUrl } from './config.js';
 import { isSupabaseConnected, syncLinkToRemote, deleteRemoteLink, fetchRemoteLinks } from './services/supabaseClient.js';
 import { isAuthenticated, getCurrentAdmin, logout, logAuditEvent } from './services/auth.js';
-import { createLoginPage, attachLoginHandlers, removeLoginPage } from './ui/loginPage.js';
-import { initDeviceDetector, getCurrentDevice, onDeviceChange } from './services/deviceDetector.js';
+import { createLoginPage, attachLoginHandlers } from './ui/loginPage.js';
+import { buildAdminHTML, attachAdminEventListeners } from './ui/adminDashboard.js';
 
 // Application State
 const state = {
@@ -28,32 +29,43 @@ const state = {
   searchQuery: '',
   selectedCategory: 'ALL',
   editingLinkId: null,
-  viewMode: 'split', // 'split' | 'public'
-  device: 'desktop', // 'desktop' | 'tablet' | 'mobile'
-  sidebarOpen: true // Sidebar open state on tablet/mobile
+  confirmCallback: null
 };
 
 export const elements = {};
 
+/**
+ * Initialize element references for public view
+ */
 export function initElements() {
-  elements.appWrapper = document.getElementById('app-wrapper');
-  elements.hamburgerMenu = document.getElementById('hamburger-menu');
-  elements.mobileAdminFab = document.getElementById('mobile-admin-fab');
-  elements.sidebarWrapper = document.getElementById('admin-sidebar-wrapper');
-  elements.sidebarOverlay = document.getElementById('sidebar-overlay');
+  // Ticker Bar
   elements.tickerActiveLinks = document.getElementById('stat-active-links');
   elements.tickerTotalClicks = document.getElementById('stat-total-clicks');
   elements.tickerPlatforms = document.getElementById('stat-platforms');
   elements.statVisitorGeo = document.getElementById('stat-visitor-geo');
-  elements.viewModeSplit = document.getElementById('view-mode-split');
-  elements.viewModePublic = document.getElementById('view-mode-public');
 
   // Hero Section
   elements.heroTitle = document.getElementById('hero-title');
   elements.heroHandle = document.getElementById('hero-handle');
   elements.heroBio = document.getElementById('hero-bio');
 
-  // Admin Elements
+  // Public Hub Elements
+  elements.searchInput = document.getElementById('search-input');
+  elements.categoryTabs = document.getElementById('category-tabs');
+  elements.linksGrid = document.getElementById('links-grid');
+  elements.noResultsBox = document.getElementById('no-results-box');
+  elements.btnClearSearch = document.getElementById('btn-clear-search');
+  elements.toastContainer = document.getElementById('toast-container');
+
+  // Confirmation Modal Elements
+  elements.modalBackdrop = document.getElementById('brutal-modal-backdrop');
+  elements.modalTitle = document.getElementById('modal-title');
+  elements.modalMessage = document.getElementById('modal-message');
+  elements.modalConfirmBtn = document.getElementById('modal-confirm-btn');
+  elements.modalCancelBtn = document.getElementById('modal-cancel-btn');
+  elements.modalCloseBtn = document.getElementById('modal-close-btn');
+
+  // Admin-only elements (may not exist in public view)
   elements.adminForm = document.getElementById('admin-link-form');
   elements.formLegend = document.getElementById('form-legend');
   elements.editLinkId = document.getElementById('edit-link-id');
@@ -74,34 +86,17 @@ export function initElements() {
   elements.adminLinksCount = document.getElementById('admin-links-count');
   elements.adminTabLinksCount = document.getElementById('admin-tab-links-count');
   elements.adminItemsWrapper = document.getElementById('admin-items-wrapper');
-
-  // Geo Analytics & Supabase Admin Elements
   elements.geoTotalClicks = document.getElementById('geo-total-clicks');
   elements.geoCountriesList = document.getElementById('geo-countries-list');
   elements.geoRecentFeed = document.getElementById('geo-recent-feed');
   elements.supabaseStatusBadge = document.getElementById('supabase-status-badge');
   elements.inputSupabaseUrl = document.getElementById('input-supabase-url');
   elements.btnSaveSupabase = document.getElementById('btn-save-supabase');
-
-  // Public Hub Elements
-  elements.searchInput = document.getElementById('search-input');
-  elements.categoryTabs = document.getElementById('category-tabs');
-  elements.linksGrid = document.getElementById('links-grid');
-  elements.noResultsBox = document.getElementById('no-results-box');
-  elements.btnClearSearch = document.getElementById('btn-clear-search');
-  elements.toastContainer = document.getElementById('toast-container');
-
-  // Confirmation Modal Elements
-  elements.modalBackdrop = document.getElementById('brutal-modal-backdrop');
-  elements.modalTitle = document.getElementById('modal-title');
-  elements.modalMessage = document.getElementById('modal-message');
-  elements.modalConfirmBtn = document.getElementById('modal-confirm-btn');
-  elements.modalCancelBtn = document.getElementById('modal-cancel-btn');
-  elements.modalCloseBtn = document.getElementById('modal-close-btn');
 }
 
-let pendingConfirmCallback = null;
-
+/**
+ * Show Confirmation Modal
+ */
 export function showConfirmModal({ title, message, confirmText = 'CONFIRM', confirmColor = 'danger', onConfirm }) {
   if (!elements.modalBackdrop) {
     if (confirm(message)) onConfirm();
@@ -111,16 +106,19 @@ export function showConfirmModal({ title, message, confirmText = 'CONFIRM', conf
   elements.modalMessage.textContent = message;
   elements.modalConfirmBtn.textContent = confirmText;
   elements.modalConfirmBtn.className = `brutal-btn ${confirmColor === 'danger' ? 'brutal-btn-danger' : 'brutal-btn'}`;
-  pendingConfirmCallback = onConfirm;
+  state.confirmCallback = onConfirm;
   elements.modalBackdrop.style.display = 'flex';
   elements.modalConfirmBtn.focus();
 }
 
+/**
+ * Hide Confirmation Modal
+ */
 export function hideConfirmModal() {
   if (elements.modalBackdrop) {
     elements.modalBackdrop.style.display = 'none';
   }
-  pendingConfirmCallback = null;
+  state.confirmCallback = null;
 }
 
 /**
@@ -154,33 +152,25 @@ export function showToast(message, type = 'success', duration = 2800) {
 /**
  * Update Top Ticker Bar Statistics
  */
-function updateTickerStats() {
+export function updateTickerStats() {
   const activeLinks = state.links.filter(l => l.active !== false);
   const totalClicks = state.links.reduce((acc, curr) => acc + (Number(curr.clicks) || 0), 0);
   const uniquePlatforms = new Set(state.links.map(l => l.platform)).size;
 
-  if (elements.tickerActiveLinks) {
-    elements.tickerActiveLinks.textContent = activeLinks.length;
-  }
-  if (elements.tickerTotalClicks) {
-    elements.tickerTotalClicks.textContent = totalClicks.toLocaleString();
-  }
-  if (elements.tickerPlatforms) {
-    elements.tickerPlatforms.textContent = uniquePlatforms;
-  }
-  if (elements.adminLinksCount) {
-    elements.adminLinksCount.textContent = state.links.length;
-  }
-  if (elements.adminTabLinksCount) {
-    elements.adminTabLinksCount.textContent = state.links.length;
-  }
+  if (elements.tickerActiveLinks) elements.tickerActiveLinks.textContent = activeLinks.length;
+  if (elements.tickerTotalClicks) elements.tickerTotalClicks.textContent = totalClicks.toLocaleString();
+  if (elements.tickerPlatforms) elements.tickerPlatforms.textContent = uniquePlatforms;
+  if (elements.adminLinksCount) elements.adminLinksCount.textContent = state.links.length;
+  if (elements.adminTabLinksCount) elements.adminTabLinksCount.textContent = state.links.length;
 }
 
 /**
  * Handle URL Input Live Detection
  */
-function handleUrlLiveDetection(url) {
-  const detection = detectPlatformFromUrl(url);
+export function handleUrlLiveDetection(url = '') {
+  const input = elements.inputUrl || {};
+  const actualUrl = url || (input.value || '');
+  const detection = detectPlatformFromUrl(actualUrl);
 
   if (elements.detectedIconPreview) {
     elements.detectedIconPreview.className = detection.icon;
@@ -198,7 +188,7 @@ function handleUrlLiveDetection(url) {
 /**
  * Render Admin Console Links Management List
  */
-function renderAdminLinksList() {
+export function renderAdminLinksList() {
   if (!elements.adminItemsWrapper) return;
   elements.adminItemsWrapper.innerHTML = '';
 
@@ -231,19 +221,19 @@ function renderAdminLinksList() {
         </div>
       </div>
       <div class="admin-link-actions">
-        <button type="button" class="admin-icon-btn btn-up" data-action="up" data-id="${link.id}" title="Move Up" ${isFirst ? 'disabled' : ''}>
+        <button type="button" class="admin-icon-btn btn-up" data-action="up" data-link-id="${link.id}" title="Move Up" ${isFirst ? 'disabled' : ''}>
           <i class="fa-solid fa-arrow-up"></i>
         </button>
-        <button type="button" class="admin-icon-btn btn-down" data-action="down" data-id="${link.id}" title="Move Down" ${isLast ? 'disabled' : ''}>
+        <button type="button" class="admin-icon-btn btn-down" data-action="down" data-link-id="${link.id}" title="Move Down" ${isLast ? 'disabled' : ''}>
           <i class="fa-solid fa-arrow-down"></i>
         </button>
-        <button type="button" class="admin-icon-btn btn-star ${link.featured ? 'active' : ''}" data-action="star" data-id="${link.id}" title="${link.featured ? 'Remove Highlight' : 'Highlight Link'}">
+        <button type="button" class="admin-icon-btn btn-star ${link.featured ? 'active' : ''}" data-action="star" data-link-id="${link.id}" title="${link.featured ? 'Remove Highlight' : 'Highlight Link'}">
           <i class="fa-solid fa-star"></i>
         </button>
-        <button type="button" class="admin-icon-btn btn-edit" data-action="edit" data-id="${link.id}" title="Edit Link">
+        <button type="button" class="admin-icon-btn btn-edit" data-action="edit" data-link-id="${link.id}" title="Edit Link">
           <i class="fa-solid fa-pen-to-square"></i>
         </button>
-        <button type="button" class="admin-icon-btn btn-del" data-action="delete" data-id="${link.id}" title="Delete Link">
+        <button type="button" class="admin-icon-btn btn-del" data-action="delete" data-link-id="${link.id}" title="Delete Link">
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
@@ -256,7 +246,7 @@ function renderAdminLinksList() {
 /**
  * Filter Links based on Search and Selected Category
  */
-function getFilteredLinks() {
+export function getFilteredLinks() {
   const query = state.searchQuery.trim().toLowerCase();
   const selectedCat = state.selectedCategory.toUpperCase();
 
@@ -266,7 +256,6 @@ function getFilteredLinks() {
     // Category Filter
     if (selectedCat !== 'ALL') {
       const linkCat = (link.category || 'WEB').toUpperCase();
-      // Handle SOCIAL vs SOCIALS match
       if (selectedCat === 'SOCIALS' && linkCat !== 'SOCIAL') {
         return false;
       } else if (selectedCat !== 'SOCIALS' && linkCat !== selectedCat) {
@@ -290,7 +279,7 @@ function getFilteredLinks() {
 /**
  * Render Public Hub Link Cards Grid
  */
-function renderPublicLinksGrid() {
+export function renderPublicLinksGrid() {
   if (!elements.linksGrid || !elements.noResultsBox) return;
 
   const filtered = getFilteredLinks();
@@ -315,7 +304,6 @@ function renderPublicLinksGrid() {
       card.setAttribute('target', '_blank');
     }
 
-    // Featured Header Banner if highlighted
     const featuredBannerHtml = link.featured
       ? `<div class="link-card-featured-header">
            <span><i class="fa-solid fa-star"></i> FEATURED SPOTLIGHT</span>
@@ -355,32 +343,25 @@ function renderPublicLinksGrid() {
       </div>
     `;
 
-    // Intercept click to track clicks counter & geographic analytics
     card.addEventListener('click', (e) => {
-      // Increment clicks
       const updatedClicks = incrementClicks(link.id);
       link.clicks = updatedClicks;
 
-      // Update card click pill immediately
       const pill = card.querySelector(`#card-clicks-${link.id}`);
       if (pill) {
         pill.innerHTML = `<i class="fa-solid fa-arrow-pointer"></i> ${updatedClicks.toLocaleString()}`;
       }
 
-      // Update ticker
       updateTickerStats();
 
-      // Record Geographic Click Event via IPGeolocation
       recordClickEvent(link).then(() => {
         renderGeoAnalytics();
       });
 
-      // Sync to Supabase if connected
       if (isSupabaseConnected()) {
         syncLinkToRemote(link);
       }
 
-      // Update admin list clicks text if present
       renderAdminLinksList();
     });
 
@@ -428,13 +409,13 @@ export function renderGeoAnalytics() {
 }
 
 /**
- * Handle LinkPreview API Auto-Fetch
+ * Handle Auto-Fetch Metadata
  */
-async function handleAutoFetchMetadata() {
-  const url = elements.inputUrl.value.trim();
+export async function handleAutoFetchMetadata() {
+  const url = elements.inputUrl?.value?.trim();
   if (!url) {
     showToast('Please enter a URL first to fetch metadata', 'error');
-    elements.inputUrl.focus();
+    if (elements.inputUrl) elements.inputUrl.focus();
     return;
   }
 
@@ -447,21 +428,17 @@ async function handleAutoFetchMetadata() {
   try {
     const preview = await fetchLinkPreview(url);
     if (preview && preview.title) {
-      // Auto-populate Title if empty
-      if (!elements.inputTitle.value.trim()) {
+      if (!elements.inputTitle?.value?.trim()) {
         elements.inputTitle.value = preview.title;
       }
 
-      // Display preview box
       if (elements.metadataPreviewBox) {
         elements.metadataPreviewBox.style.display = 'flex';
-        elements.metadataPreviewTitle.textContent = preview.title;
-        elements.metadataPreviewDesc.textContent = preview.description || 'Page metadata loaded';
-        if (preview.image) {
+        if (elements.metadataPreviewTitle) elements.metadataPreviewTitle.textContent = preview.title;
+        if (elements.metadataPreviewDesc) elements.metadataPreviewDesc.textContent = preview.description || 'Page metadata loaded';
+        if (preview.image && elements.metadataPreviewImg) {
           elements.metadataPreviewImg.src = preview.image;
           elements.metadataPreviewImg.style.display = 'block';
-        } else {
-          elements.metadataPreviewImg.style.display = 'none';
         }
       }
       showToast(`Auto-fetched: "${preview.title.substring(0, 28)}..."`);
@@ -496,19 +473,9 @@ export function updateSupabaseStatusUI() {
 }
 
 /**
- * Reset phone canvas viewport scroll position
+ * Refresh UI
  */
-export function resetPhoneScroll() {
-  const phoneScroll = document.querySelector('.phone-inner-scroll');
-  if (phoneScroll) {
-    phoneScroll.scrollTop = 0;
-  }
-}
-
-/**
- * Full UI Refresh
- */
-function refreshUI() {
+export function refreshUI() {
   updateTickerStats();
   renderAdminLinksList();
   renderPublicLinksGrid();
@@ -519,46 +486,42 @@ function refreshUI() {
 /**
  * Handle Admin Form Submit (Add or Edit)
  */
-function handleAdminFormSubmit(e) {
-  e.preventDefault();
+export function handleAdminFormSubmit() {
+  if (!elements.adminForm) return;
 
-  // Check authentication
   if (!isAuthenticated()) {
     showToast('Session expired. Please login again.', 'error');
     window.location.href = '/admin';
     return;
   }
 
-  const title = elements.inputTitle.value.trim();
-  let url = elements.inputUrl.value.trim();
-  const featured = elements.inputFeatured.checked;
-  const editId = elements.editLinkId.value;
+  const title = elements.inputTitle?.value?.trim() || '';
+  let url = elements.inputUrl?.value?.trim() || '';
+  const featured = elements.inputFeatured?.checked || false;
+  const editId = elements.editLinkId?.value || '';
 
   if (!title) {
     showToast('Please enter a link title', 'error');
-    elements.inputTitle.focus();
+    if (elements.inputTitle) elements.inputTitle.focus();
     return;
   }
 
   if (!url) {
     showToast('Please enter a valid link URL', 'error');
-    elements.inputUrl.focus();
+    if (elements.inputUrl) elements.inputUrl.focus();
     return;
   }
 
-  // Prepend https:// if not starting with protocol or mailto:
   if (!/^https?:\/\//i.test(url) && !/^mailto:/i.test(url)) {
     url = `https://${url}`;
   }
 
   if (editId) {
-    // Update existing link
     const updated = updateLink(editId, { title, url, featured });
     state.links = getLinks();
     if (isSupabaseConnected() && updated) {
       syncLinkToRemote(updated);
     }
-    // Log audit event
     logAuditEvent('UPDATE', {
       linkId: editId,
       changes: { title, url, featured }
@@ -566,13 +529,11 @@ function handleAdminFormSubmit(e) {
     showToast(`Updated "${title}" successfully!`);
     resetAdminForm();
   } else {
-    // Add new link
     const newLink = addLink({ title, url, featured });
     state.links = getLinks();
     if (isSupabaseConnected() && newLink) {
       syncLinkToRemote(newLink);
     }
-    // Log audit event
     logAuditEvent('CREATE', {
       linkId: newLink.id,
       changes: { title, url, featured }
@@ -587,41 +548,40 @@ function handleAdminFormSubmit(e) {
 /**
  * Reset Admin Form State
  */
-function resetAdminForm() {
+export function resetAdminForm() {
+  if (!elements.adminForm) return;
+
   state.editingLinkId = null;
   elements.adminForm.reset();
-  elements.editLinkId.value = '';
-  elements.formLegend.innerHTML = '<i class="fa-solid fa-plus"></i> ADD NEW LINK';
-  elements.btnSubmitText.textContent = 'PUBLISH LINK';
-  elements.btnCancelEdit.style.display = 'none';
-  elements.inputFeatured.checked = false;
-  if (elements.metadataPreviewBox) {
-    elements.metadataPreviewBox.style.display = 'none';
-  }
+  if (elements.editLinkId) elements.editLinkId.value = '';
+  if (elements.formLegend) elements.formLegend.innerHTML = '<i class="fa-solid fa-plus"></i> ADD NEW LINK';
+  if (elements.btnSubmitText) elements.btnSubmitText.textContent = 'PUBLISH LINK';
+  if (elements.btnCancelEdit) elements.btnCancelEdit.style.display = 'none';
+  if (elements.inputFeatured) elements.inputFeatured.checked = false;
+  if (elements.metadataPreviewBox) elements.metadataPreviewBox.style.display = 'none';
   handleUrlLiveDetection('');
 }
 
 /**
  * Enter Edit Mode for a Link
  */
-function startEditLink(id) {
+export function startEditLink(id) {
   const link = state.links.find(l => l.id === id);
   if (!link) return;
 
   state.editingLinkId = id;
-  elements.editLinkId.value = link.id;
-  elements.inputTitle.value = link.title;
-  elements.inputUrl.value = link.url;
-  elements.inputFeatured.checked = Boolean(link.featured);
+  if (elements.editLinkId) elements.editLinkId.value = link.id;
+  if (elements.inputTitle) elements.inputTitle.value = link.title;
+  if (elements.inputUrl) elements.inputUrl.value = link.url;
+  if (elements.inputFeatured) elements.inputFeatured.checked = Boolean(link.featured);
 
-  elements.formLegend.innerHTML = `<i class="fa-solid fa-pen-to-square"></i> EDIT: ${link.title}`;
-  elements.btnSubmitText.textContent = 'SAVE CHANGES';
-  elements.btnCancelEdit.style.display = 'inline-block';
+  if (elements.formLegend) elements.formLegend.innerHTML = `<i class="fa-solid fa-pen-to-square"></i> EDIT: ${link.title}`;
+  if (elements.btnSubmitText) elements.btnSubmitText.textContent = 'SAVE CHANGES';
+  if (elements.btnCancelEdit) elements.btnCancelEdit.style.display = 'inline-block';
 
   handleUrlLiveDetection(link.url);
-  elements.inputTitle.focus();
+  if (elements.inputTitle) elements.inputTitle.focus();
 
-  // Scroll to admin form on mobile or smaller screens
   if (elements.adminForm && typeof elements.adminForm.scrollIntoView === 'function') {
     elements.adminForm.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
@@ -630,52 +590,51 @@ function startEditLink(id) {
 /**
  * Handle Admin Item Actions (Reorder, Star, Edit, Delete)
  */
-function handleAdminAction(action, id) {
+export function handleAdminAction({ action, linkId }) {
   switch (action) {
     case 'up':
-      moveLink(id, 'up');
+      moveLink(linkId, 'up');
       state.links = getLinks();
       refreshUI();
       break;
 
     case 'down':
-      moveLink(id, 'down');
+      moveLink(linkId, 'down');
       state.links = getLinks();
       refreshUI();
       break;
 
     case 'star':
-      toggleFeatured(id);
+      toggleFeatured(linkId);
       state.links = getLinks();
       refreshUI();
-      const updated = state.links.find(l => l.id === id);
+      const updated = state.links.find(l => l.id === linkId);
       showToast(updated?.featured ? 'Link featured!' : 'Link highlight removed');
       break;
 
     case 'edit':
-      startEditLink(id);
+      startEditLink(linkId);
       break;
 
     case 'delete':
-      const target = state.links.find(l => l.id === id);
+      const target = state.links.find(l => l.id === linkId);
       const targetTitle = target ? target.title : 'Link';
       showConfirmModal({
         title: 'DELETE LINK',
-        message: `Are you sure you want to delete "${targetTitle}"? This will immediately remove it from both the Admin Console and the Public Link Hub.`,
+        message: `Are you sure you want to delete "${targetTitle}"?`,
         confirmText: 'YES, DELETE',
         confirmColor: 'danger',
         onConfirm: () => {
-          deleteLink(id);
+          deleteLink(linkId);
           state.links = getLinks();
           if (isSupabaseConnected()) {
-            deleteRemoteLink(id);
+            deleteRemoteLink(linkId);
           }
-          // Log audit event
           logAuditEvent('DELETE', {
-            linkId: id,
+            linkId,
             changes: { title: targetTitle }
           });
-          if (state.editingLinkId === id) {
+          if (state.editingLinkId === linkId) {
             resetAdminForm();
           }
           showToast(`Deleted "${targetTitle}"`, 'info');
@@ -686,467 +645,159 @@ function handleAdminAction(action, id) {
   }
 }
 
-function setViewMode(mode) {
-  // On mobile, 'split' is not applicable - show 'public' or 'admin'
-  if (state.device === 'mobile') {
-    if (mode === 'split' || mode === 'admin') {
-      state.viewMode = 'admin';
-    } else {
-      state.viewMode = 'public';
-    }
-  } else if (state.device === 'tablet') {
-    // On tablet, 'admin' only mode isn't ideal, so 'admin' request becomes split with sidebar open
-    if (mode === 'admin') {
-      state.viewMode = 'split';
-      openSidebar();
-    } else {
-      state.viewMode = mode; // 'split' or 'public'
-    }
-  } else {
-    // Desktop: allow all modes
-    state.viewMode = mode;
-  }
-
-  // Update UI
-  elements.viewModeSplit.classList.toggle('active', state.viewMode === 'split');
-  elements.viewModePublic.classList.toggle('active', state.viewMode === 'public');
-
-  // Apply layout classes
-  elements.appWrapper.classList.remove('view-public-only', 'view-admin-only');
-  if (state.viewMode === 'public') {
-    elements.appWrapper.classList.add('view-public-only');
-  }
-
-  // Close sidebar if switching to public on mobile
-  if (state.viewMode === 'public' && state.device === 'mobile') {
-    closeSidebar();
-  }
-
-  resetPhoneScroll();
+/**
+ * Handle Logout
+ */
+export function handleLogout() {
+  logout();
+  window.location.href = '/';
 }
 
 /**
- * Open Sidebar on Tablet/Mobile
+ * Initialize Public View
  */
-function openSidebar() {
-  state.sidebarOpen = true;
-  if (elements.sidebarWrapper) {
-    elements.sidebarWrapper.classList.remove('sidebar-hidden');
-  }
-  if (elements.sidebarOverlay) {
-    elements.sidebarOverlay.classList.add('sidebar-overlay-active');
-  }
-  if (elements.hamburgerMenu) {
-    elements.hamburgerMenu.classList.add('active');
-  }
-  // Prevent body scroll when sidebar is open on mobile
-  if (state.device === 'mobile') {
-    document.body.style.overflow = 'hidden';
-  }
-}
-
-/**
- * Close Sidebar on Tablet/Mobile
- */
-function closeSidebar() {
-  state.sidebarOpen = false;
-  if (elements.sidebarWrapper) {
-    elements.sidebarWrapper.classList.add('sidebar-hidden');
-  }
-  if (elements.sidebarOverlay) {
-    elements.sidebarOverlay.classList.remove('sidebar-overlay-active');
-  }
-  if (elements.hamburgerMenu) {
-    elements.hamburgerMenu.classList.remove('active');
-  }
-  // Re-enable body scroll
-  document.body.style.overflow = '';
-}
-
-/**
- * Toggle Sidebar on Tablet/Mobile
- */
-function toggleSidebar() {
-  if (state.sidebarOpen) {
-    closeSidebar();
-  } else {
-    openSidebar();
-  }
-}
-
-/**
- * Handle Device Change
- */
-function handleDeviceChange(newDevice) {
-  state.device = newDevice;
-
-  // Update body class for device type
-  document.body.classList.remove('device-desktop', 'device-tablet', 'device-mobile');
-  document.body.classList.add(`device-${newDevice}`);
-
-  // Reset sidebar state for desktop (sidebar always visible, no drawer)
-  if (newDevice === 'desktop') {
-    closeSidebar();
-    if (elements.sidebarWrapper) {
-      elements.sidebarWrapper.classList.remove('sidebar-hidden');
-      // Force immediate position reset to prevent race conditions with media queries
-      elements.sidebarWrapper.style.position = 'relative';
-      elements.sidebarWrapper.style.left = 'auto';
-      elements.sidebarWrapper.style.top = 'auto';
-      elements.sidebarWrapper.style.transform = 'translateX(0)';
-    }
-  }
-
-  // Initialize sidebar visibility based on device (tablet/mobile: hidden by default)
-  if (newDevice === 'mobile' || newDevice === 'tablet') {
-    closeSidebar();
-    if (elements.sidebarWrapper) {
-      // Reset inline styles to allow media query styles to apply
-      elements.sidebarWrapper.style.position = '';
-      elements.sidebarWrapper.style.left = '';
-      elements.sidebarWrapper.style.top = '';
-    }
-  }
-
-  // Update view mode if it's no longer applicable
-  if (newDevice === 'mobile' && state.viewMode === 'split') {
-    setViewMode('public');
-  }
-
-  // Re-render to ensure proper layout
-  refreshUI();
-}
-
-/**
- * Initialize Event Listeners
- */
-function initEventListeners() {
-  // Hamburger Menu Toggle
-  if (elements.hamburgerMenu) {
-    elements.hamburgerMenu.addEventListener('click', toggleSidebar);
-  }
-
-  // Sidebar Overlay Click to Close
-  if (elements.sidebarOverlay) {
-    elements.sidebarOverlay.addEventListener('click', closeSidebar);
-  }
-
-  // Mobile Admin FAB Toggle
-  if (elements.mobileAdminFab) {
-    elements.mobileAdminFab.addEventListener('click', () => {
-      if (state.viewMode === 'public') {
-        // Check authentication before allowing admin mode
-        if (!isAuthenticated()) {
-          showToast('Session expired. Please log in.', 'error');
-          window.location.href = '/admin';
-          return;
-        }
-        setViewMode('admin');
-        openSidebar();
-      } else {
-        setViewMode('public');
-        closeSidebar();
-      }
+export function initPublicView() {
+  initElements();
+  
+  // Set up public-only event listeners
+  if (elements.searchInput) {
+    elements.searchInput.addEventListener('input', (e) => {
+      state.searchQuery = e.target.value.toLowerCase();
+      renderPublicLinksGrid();
     });
   }
 
-  // Studio Navigation Tabs Switching
-  const studioTabBtns = document.querySelectorAll('.studio-tab-btn');
-  studioTabBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      const tabName = btn.dataset.tab;
-      studioTabBtns.forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-
-      document.querySelectorAll('.studio-tab-pane').forEach(pane => {
-        pane.classList.toggle('active', pane.id === `pane-${tabName}`);
+  if (elements.btnClearSearch) {
+    elements.btnClearSearch.addEventListener('click', () => {
+      state.searchQuery = '';
+      state.selectedCategory = 'ALL';
+      if (elements.searchInput) elements.searchInput.value = '';
+      document.querySelectorAll('.category-filter-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-category') === 'ALL');
       });
-    });
-  });
-
-  // Live URL Detection on typing, keyup, change, and paste
-  ['input', 'keyup', 'change'].forEach(evt => {
-    elements.inputUrl.addEventListener(evt, (e) => {
-      handleUrlLiveDetection(e.target.value);
-    });
-  });
-  elements.inputUrl.addEventListener('paste', () => {
-    setTimeout(() => handleUrlLiveDetection(elements.inputUrl.value), 20);
-  });
-
-  // Auto-Fetch LinkPreview Metadata Button
-  if (elements.btnFetchMetadata) {
-    elements.btnFetchMetadata.addEventListener('click', handleAutoFetchMetadata);
-  }
-
-  // Supabase Save & Connect Button
-  if (elements.btnSaveSupabase) {
-    elements.btnSaveSupabase.addEventListener('click', async () => {
-      const url = elements.inputSupabaseUrl?.value?.trim() || '';
-      if (!url) {
-        setSupabaseUrl('');
-        updateSupabaseStatusUI();
-        showToast('Supabase disconnected. Using local storage.', 'info');
-        return;
-      }
-      if (!/^https?:\/\//i.test(url) || !url.includes('supabase.co')) {
-        showToast('Please enter a valid Supabase project URL (https://xyz.supabase.co)', 'error');
-        return;
-      }
-      setSupabaseUrl(url);
-      updateSupabaseStatusUI();
-      showToast('Connected to Supabase! Syncing links...', 'info');
-
-      const currentLinks = getLinks();
-      for (const l of currentLinks) {
-        await syncLinkToRemote(l);
-      }
-      showToast('All links synced to Supabase!', 'success');
+      renderPublicLinksGrid();
     });
   }
 
-  // Modal Listeners
+  document.querySelectorAll('.category-filter-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.category-filter-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.selectedCategory = btn.getAttribute('data-category');
+      renderPublicLinksGrid();
+    });
+  });
+
+  // Modal buttons
+  if (elements.modalConfirmBtn) {
+    elements.modalConfirmBtn.addEventListener('click', () => {
+      if (state.confirmCallback) {
+        state.confirmCallback(true);
+        state.confirmCallback = null;
+      }
+      hideConfirmModal();
+    });
+  }
+
   if (elements.modalCancelBtn) {
-    elements.modalCancelBtn.addEventListener('click', hideConfirmModal);
+    elements.modalCancelBtn.addEventListener('click', () => {
+      if (state.confirmCallback) {
+        state.confirmCallback(false);
+        state.confirmCallback = null;
+      }
+      hideConfirmModal();
+    });
   }
+
   if (elements.modalCloseBtn) {
     elements.modalCloseBtn.addEventListener('click', hideConfirmModal);
   }
-  if (elements.modalBackdrop) {
-    elements.modalBackdrop.addEventListener('click', (e) => {
-      if (e.target === elements.modalBackdrop) hideConfirmModal();
-    });
-  }
-  if (elements.modalConfirmBtn) {
-    elements.modalConfirmBtn.addEventListener('click', () => {
-      if (pendingConfirmCallback) {
-        const cb = pendingConfirmCallback;
-        hideConfirmModal();
-        cb();
-      }
-    });
-  }
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && elements.modalBackdrop?.style.display === 'flex') {
-      hideConfirmModal();
-    }
+
+  // Update UI
+  updateTickerStats();
+  renderPublicLinksGrid();
+
+  // Fetch visitor geo
+  getVisitorLocation().then(() => {
+    renderGeoAnalytics();
   });
-
-  // Admin Form Submit & Cancel
-  elements.adminForm.addEventListener('submit', handleAdminFormSubmit);
-  elements.btnCancelEdit.addEventListener('click', resetAdminForm);
-
-  // Admin Items Action Delegation
-  elements.adminItemsWrapper.addEventListener('click', (e) => {
-    const btn = e.target.closest('.admin-icon-btn');
-    if (!btn) return;
-    const action = btn.dataset.action;
-    const id = btn.dataset.id;
-    if (action && id) {
-      handleAdminAction(action, id);
-    }
-  });
-
-  // Search Input live typing
-  elements.searchInput.addEventListener('input', (e) => {
-    state.searchQuery = e.target.value;
-    renderPublicLinksGrid();
-  });
-
-  // Clear Search & Filters Button
-  elements.btnClearSearch.addEventListener('click', () => {
-    state.searchQuery = '';
-    state.selectedCategory = 'ALL';
-    elements.searchInput.value = '';
-
-    // Reset active category tab
-    const tabs = elements.categoryTabs.querySelectorAll('.category-filter-btn');
-    tabs.forEach(tab => {
-      tab.classList.toggle('active', tab.dataset.category === 'ALL');
-    });
-
-    renderPublicLinksGrid();
-  });
-
-  // Category Filter Tabs
-  elements.categoryTabs.addEventListener('click', (e) => {
-    const btn = e.target.closest('.category-filter-btn');
-    if (!btn) return;
-
-    const category = btn.dataset.category;
-    state.selectedCategory = category;
-
-    // Update active class on tabs
-    const tabs = elements.categoryTabs.querySelectorAll('.category-filter-btn');
-    tabs.forEach(t => t.classList.remove('active'));
-    btn.classList.add('active');
-
-    renderPublicLinksGrid();
-  });
-
-  // View Mode Controls
-  elements.viewModeSplit.addEventListener('click', () => setViewMode('split'));
-  elements.viewModePublic.addEventListener('click', () => setViewMode('public'));
 }
 
 /**
- * Application Entry Point
+ * Initialize Admin View
  */
-export function init() {
+export function initAdminView() {
+  // Inject admin HTML
+  document.body.innerHTML = buildAdminHTML();
+
+  // Re-initialize element references with full set
   initElements();
-  
-  // Initialize device detector
-  const cleanupDeviceDetector = initDeviceDetector();
-  state.device = getCurrentDevice();
-  
-  // Set initial device class on body
-  document.body.classList.add(`device-${state.device}`);
-  
-  // Listen for device changes
-  onDeviceChange(handleDeviceChange);
 
-  state.profile = getProfile();
-  state.links = getLinks();
+  // Attach admin event listeners
+  const helpers = {
+    showToast,
+    showConfirmModal,
+    hideConfirmModal,
+    handleUrlLiveDetection,
+    handleAutoFetchMetadata,
+    handleAdminFormSubmit,
+    resetAdminForm,
+    handleAdminAction,
+    handleLogout,
+    refreshUI,
+    renderPublicLinksGrid
+  };
 
-  // Populate initial hero profile text from storage
-  if (state.profile) {
-    if (elements.heroTitle) elements.heroTitle.textContent = state.profile.title;
-    if (elements.heroHandle) elements.heroHandle.textContent = state.profile.handle;
-    if (elements.heroBio) elements.heroBio.textContent = state.profile.bio;
-  }
+  attachAdminEventListeners({ state, elements, helpers });
 
-  // Initialize live detection display for empty state
-  handleUrlLiveDetection('');
+  // Update UI
+  updateTickerStats();
+  renderAdminLinksList();
+  renderPublicLinksGrid();
+  renderGeoAnalytics();
+  updateSupabaseStatusUI();
 
-  // Attach all event listeners
-  initEventListeners();
-
-  // Initial render
-  refreshUI();
-  resetPhoneScroll();
-
-  if (typeof window !== 'undefined' && 'scrollRestoration' in window.history) {
-    window.history.scrollRestoration = 'manual';
-  }
-
-  // Visitor Geo Location resolution
-  getVisitorLocation().then(geo => {
-    if (geo && elements.statVisitorGeo) {
-      elements.statVisitorGeo.textContent = `${geo.city || ''}, ${geo.country || 'Detected'}`.trim();
-    } else if (elements.statVisitorGeo) {
-      elements.statVisitorGeo.textContent = 'Active';
-    }
+  // Fetch visitor geo
+  getVisitorLocation().then(() => {
+    renderGeoAnalytics();
   });
 
-  // Check remote Supabase sync if connected
+  // Sync from Supabase if connected
   if (isSupabaseConnected()) {
-    fetchRemoteLinks().then(remoteLinks => {
-      if (remoteLinks && remoteLinks.length > 0) {
-        state.links = remoteLinks;
-        refreshUI();
-      }
+    fetchRemoteLinks().then(() => {
+      state.links = getLinks();
+      refreshUI();
     });
   }
-
-  // Return cleanup function
-  return cleanupDeviceDetector;
 }
 
-export { state };
+/**
+ * Show Login Page
+ */
+export function showLoginPage() {
+  const loginHTML = createLoginPage();
+  document.body.innerHTML = loginHTML;
+  attachLoginHandlers();
+}
 
 /**
- * Handle routing based on current path
+ * Route Handler
  */
-function handleRouting() {
-  const currentPath = window.location.pathname;
-  const isLoginPage = currentPath === '/admin' || currentPath.includes('admin');
-  const isAuthentic = isAuthenticated();
+export function handleRouting() {
+  const path = window.location.pathname;
 
-  if (isLoginPage) {
-    // Admin route
-    if (!isAuthentic) {
-      // Show login page
+  if (path.startsWith('/admin')) {
+    if (!isAuthenticated()) {
       showLoginPage();
     } else {
-      // Show admin console
-      showAdminConsole();
+      initAdminView();
     }
   } else {
-    // Public view - hide admin sidebar
-    showPublicHub();
+    initPublicView();
   }
 }
 
-function showLoginPage() {
-  const body = document.body;
-  body.innerHTML = createLoginPage();
-  attachLoginHandlers(() => {
-    // Login was successful, page will reload in loginPage.js
-  });
-}
-
-function showAdminConsole() {
-  removeLoginPage();
-  const wrapper = document.getElementById('app-wrapper');
-  if (wrapper) {
-    wrapper.style.display = 'grid';
-  }
-  
-  // Add logout button to admin header
-  addLogoutButton();
-}
-
-function showPublicHub() {
-  removeLoginPage();
-  const sidebar = document.getElementById('admin-sidebar');
-  if (sidebar) {
-    sidebar.style.display = 'none';
-  }
-  
-  const mainStage = document.getElementById('main-stage');
-  if (mainStage) {
-    mainStage.style.gridColumn = '1 / -1';
-  }
-}
-
-function addLogoutButton() {
-  const header = document.querySelector('.admin-header-box');
-  if (!header) return;
-  
-  // Remove existing logout button if present
-  const existing = header.querySelector('.logout-btn');
-  if (existing) existing.remove();
-  
-  // Add logout button
-  const logoutBtn = document.createElement('button');
-  logoutBtn.className = 'logout-btn brutal-btn brutal-btn-white brutal-btn-small';
-  logoutBtn.innerHTML = '<i class="fa-solid fa-sign-out-alt"></i> LOGOUT';
-  logoutBtn.style.marginLeft = 'auto';
-  logoutBtn.addEventListener('click', handleLogout);
-  
-  header.appendChild(logoutBtn);
-}
-
-async function handleLogout() {
-  if (confirm('Are you sure you want to logout?')) {
-    logout();
-    showToast('Logged out successfully', 'info');
-    setTimeout(() => {
-      window.location.href = '/';
-    }, 1000);
-  }
-}
-
-// Start application when DOM is ready
-if (typeof document !== 'undefined') {
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => {
-      handleRouting();
-      init();
-    });
-  } else {
-    handleRouting();
-    init();
-  }
-}
-
+// Bootstrap
+document.addEventListener('DOMContentLoaded', () => {
+  handleRouting();
+});

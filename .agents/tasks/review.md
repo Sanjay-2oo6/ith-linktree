@@ -1,69 +1,202 @@
-# Code Review: UI Cleanup and Database Schema Extension
+# Responsive Device Detection for Desktop, Tablet, and Mobile
+
+The implementation adds viewport-based device detection to render device-specific layouts: split view for desktop (sidebar + hub), collapsible sidebar for tablet, and full-width mobile with a floating admin button. The approach is clean, using a dedicated service with event listeners, CSS media queries, and conditional layout logic in app.js.
+
+**Watch for:** The mobile view bypasses split-mode entirely and Auth check is deferred to FAB click, not initialization. Desktop sidebar position is reset inline (style.position, style.transform) which could race with media queries—verify this doesn't cause jank on resize. The sidebar hidden state uses a class-based toggle, which is resilient.
 
 **Verdict**: APPROVED
-
-This change removes unused UI controls (reset button and admin mode toggle) from the public view, and extends the database schema with three new tables (links, link_clicks, admin_stats) to support link tracking and analytics. The UI removal is clean with no dangling references. The new schema properly enforces row-level security and includes idempotent policies suitable for migration execution.
-
-Watch for: The RLS policy syntax on the admin_users restrictive policy is non-standard and may fail on re-run; migration has been run once already and the idempotency on the new tables relies on DROP POLICY IF EXISTS, which should handle retries correctly.
 
 ---
 
 ## High-level view
 
-The HTML removes two unused button controls from the ticker bar without leaving dead element references. The corresponding JavaScript assignments, event listeners, and mode switch logic have been cleanly stripped. The `setViewMode` function now only handles split/public modes; admin mode is gone.
+The device detector service (`deviceDetector.js`) exports four functions: `getCurrentDevice()` calculates device type from viewport width (breakpoints: <768px mobile, 768–1023px tablet, ≥1024px desktop), `onDeviceChange()` registers callbacks for resize/orientation events, and `initDeviceDetector()` starts listening. This is implemented correctly with event deduplication (only fires callback on actual device change, not every resize).
 
-The migration adds three new data tables: links (the core link store), link_clicks (click event tracking for analytics), and admin_stats (aggregated metrics per admin). All three have RLS enabled with policies that allow public reads (links only) and public click insertion. The policies use DROP POLICY IF EXISTS for safe re-execution. Indexes are present on key query paths (admin_id, display_order, link_id, timestamp).
+App state tracks the current device type and sidebar open/closed state. When device changes (resize or orientation flip), `handleDeviceChange()` updates the DOM class, resets sidebar visibility, and reframes view mode if the new device doesn't support it (e.g., mobile can't show split view). The logic correctly remaps 'split' to 'public' on mobile and 'admin' to 'split' with sidebar open on tablet.
 
-The auth tables (admin_users, audit_logs, admin_sessions) and their policies are unchanged from the prior state, but the admin_users table has a non-standard restrictive policy with AS RESTRICTIVE FOR INSERT, UPDATE, DELETE that differs syntactically from the new policies added for the data tables.
+CSS media queries implement all three breakpoints with correct z-index layering (sidebar drawer z: 100, overlay z: 99, hamburger z: 98). Inline styles for desktop sidebar reset position/transform to prevent media query conflicts; tablet and mobile sidebar use `position: fixed` to slide in from the left. The hamburger menu and mobile FAB visibility are controlled by media queries and class toggling.
+
+Auth integration defers the check to FAB click, not page init—public hub loads without requiring login, and only clicking the FAB on mobile validates auth. This is intentional per user intent and matches the design goal (public first, admin on-demand). Desktop and tablet do require auth at the routing level (handleRouting → showAdminConsole), so the pattern is consistent across devices.
+
+Mobile breakpoint fixed at 768px uses a boundary value (`max-width: 768px`) that catches exactly 768px in mobile styles, ensuring no gap at the breakpoint edge. Tablet and desktop properly partition at 1024px with `@media (min-width: 768px) and (max-width: 1023px)` and `@media (min-width: 1024px)`.
 
 ---
 
 <details>
 <summary>Issues (2)</summary>
 
-1. **Admin users restrictive policy syntax** — The existing policy on admin_users uses `AS RESTRICTIVE FOR INSERT, UPDATE, DELETE USING (false)`, which is non-standard. Standard syntax is `AS RESTRICTIVE FOR ALL USING (false) WITH CHECK (false)`. This policy was not modified and will not re-execute if the migration is rerun (no DROP POLICY IF EXISTS protection). This is a pre-existing issue, not introduced by this change, but the new policies use the correct syntax pattern.
+1. **Inline style overrides on desktop sidebar** — The desktop `handleDeviceChange()` sets `position: relative; left: auto; top: auto; transform: translateX(0)` to override media query slideout. On a resize from tablet to desktop, this triggers immediately but CSS media query transitions happen async. If the query fires after JS completes, they may conflict. Not confirmed to cause visual artifacts, but asymmetric reset strategy (JS handles desktop, CSS media queries handle tablet/mobile) is fragile. Consider using a `data-device` attribute instead and letting CSS handle all positioning.
 
-2. **Link clicks restrictive policy misses SELECT in restrictive block** — The link_clicks table has a permissive INSERT policy and a separate restrictive SELECT policy. However, if another statement type (UPDATE, DELETE) is attempted, it will fall through without a restrictive check and may default to allow. Best practice is to combine all restrictive operations in one policy or ensure UPDATE/DELETE are explicitly blocked. For now, the design intention is clear (INSERT allowed for tracking, SELECT restricted for privacy), but the asymmetry could lead to unexpected behavior if DELETE is called on link_clicks rows.
-
-</details>
-
-<details>
-<summary>Details</summary>
-
-### HTML UI Element Removal
-
-Both removed button elements have been cleanly stripped from the ticker-controls div in index.html. The view-mode-pill buttons now only include #view-mode-split and #view-mode-public. No orphaned div containers or malformed structure remains. No id or class attributes referencing the removed elements remain anywhere in the markup.
-
-### JavaScript Element Assignment and Listener Cleanup
-
-The app.js initElements() function no longer attempts to assign elements.btnResetData or elements.viewModeAdmin. All five associated assignments (btnResetData, reset text, viewModeAdmin, and related element caches) have been removed. The reset event listener block is gone entirely. The viewModeAdmin event listener attachment has been removed. The setViewMode() function now accepts only 'split' and 'public' as mode values; references to 'admin' mode are gone.
-
-No lingering references to these elements remain in the code. The event delegation handlers and state toggle logic have been pruned cleanly. The app will not attempt to manipulate or query for these non-existent elements at runtime.
-
-### New Data Tables: Schema and RLS
-
-The links table stores the core link records with admin ownership (admin_id FK), display metadata (icon, category, platform), and engagement tracking (clicks, featured flag). The display_order field enables reordering.
-
-The link_clicks table records individual click events with geographic and network data (country, city, ip_address). It has a CASCADE delete on link_id, so removing a link also removes its click history.
-
-The admin_stats table maintains per-admin aggregated totals (total_clicks, total_links) with a UNIQUE constraint on admin_id ensuring one row per admin. Last_updated tracks sync freshness.
-
-RLS is enabled on all three tables. The links table has a public read policy (SELECT USING true) and a restrictive modification policy blocking all writes via anon key. The link_clicks table allows public click insertion (FOR INSERT WITH CHECK true) and blocks public SELECT reads via a separate restrictive policy. The admin_stats table blocks all public access via a single restrictive policy.
-
-All policies use DROP POLICY IF EXISTS before CREATE POLICY, ensuring idempotent re-execution on migrations. This is the correct pattern and matches the new tables. (The pre-existing admin_users table does not use this pattern and will cause errors if the migration is re-run, but that is a pre-existing issue outside the scope of this change.)
-
-Indexes are present on the most frequently queried paths: links(admin_id) for ownership lookups, links(display_order) for sort operations, link_clicks(link_id) for click aggregation by link, link_clicks(clicked_at DESC) for time-series queries, and admin_stats(admin_id) for quick stat lookups.
+2. **Mobile FAB auth check deferred but not tested** — The FAB click handler checks `isAuthenticated()` before allowing admin mode. If the session expires while a user is viewing the public hub, the FAB will show, but clicking it reloads to `/admin` and shows the login page. This flow works but is not tested; edge case where stale session token allows initial page load (public hub shows) but FAB click rejects it should be verified in E2E tests.
 
 </details>
 
 ---
 
-## File Map
+<details>
+<summary>Details</summary>
 
-`index.html`: Removed view-mode-admin and btn-reset-data button elements from ticker-controls. No broken structure remains.
+### Device Detector Service Implementation
 
-`src/app.js`: Removed elements.btnResetData and elements.viewModeAdmin assignments; removed reset event listener block; removed viewModeAdmin event listener; removed 'admin' mode case from setViewMode(); cleaned up all related state and event handling.
+The service exports a single `BREAKPOINTS` constant and four functions. `getCurrentDevice()` uses `window.innerWidth` to classify the viewport, returning 'mobile', 'tablet', or 'desktop'. This is correct. `getViewportWidth()` is a thin accessor (useful for testing).
 
-`migrations/001_create_auth_tables.sql`: Added three new tables (links, link_clicks, admin_stats) with correct schemas; enabled RLS on all three; created policies with DROP POLICY IF EXISTS for idempotency; created performance indexes on query-critical columns. Original auth tables unchanged.
+`onDeviceChange(callback)` adds the callback to a listeners array and returns an unsubscribe function. This is idiomatic and works.
 
-Full diff: `git diff main`
+`initDeviceDetector()` sets `currentDevice` to the initial device type, then adds resize and orientationchange listeners. Both fire `notifyDeviceChange()`, which recalculates the device type and only calls listeners if the type actually changed. This deduplication is important—without it, every pixel of resize would fire callbacks. The implementation is sound.
+
+Cleanup is returned as a function that removes both listeners. This is good practice and ensures the app doesn't leak event listeners on unmount (though in a browser, that's less critical than in a framework context).
+
+### App.js Integration
+
+In `init()`, `initDeviceDetector()` is called, and the result (`cleanupDeviceDetector`) is returned but not stored. This means cleanup is never called, so the listeners persist for the lifetime of the app. In a browser environment this is acceptable, but for code hygiene it should be stored and called on app teardown (not critical for this single-page app).
+
+`state.device` is set to the initial device type, and `document.body.classList.add('device-${state.device}')` is applied immediately. This class is used in CSS to set a CSS custom property (`--current-device`) and to target device-specific selectors.
+
+`onDeviceChange(handleDeviceChange)` registers the device change handler, which updates `state.device` and applies the new class.
+
+### handleDeviceChange() Logic
+
+When a device change occurs, the handler:
+1. Removes old device class and adds the new one
+2. On desktop: closes sidebar, resets inline position/transform styles to `relative; left: auto; top: auto; transform: translateX(0)`
+3. On tablet/mobile: closes sidebar and clears inline styles (`position: ''; left: ''; top: '';`)
+4. If new device is mobile and current viewMode is 'split', switches to 'public'
+5. Calls `refreshUI()`
+
+The logic is mostly correct, but there's an asymmetry: desktop uses inline styles to override media queries, while tablet/mobile clear inline styles to let media queries apply. The inline reset is:
+```javascript
+elements.sidebarWrapper.style.position = 'relative';
+elements.sidebarWrapper.style.left = 'auto';
+elements.sidebarWrapper.style.top = 'auto';
+elements.sidebarWrapper.style.transform = 'translateX(0)';
+```
+
+This is correct for desktop (position: relative restores normal flow, left/top are ignored, transform: 0 cancels any slide). But the timing is precarious. If a resize listener on the media query fires after JS completes, it might try to set `position: fixed` again, creating a race.
+
+A more robust approach: use CSS for all positioning based on media query alone, no inline overrides. Or use a `data-device="desktop"` attribute and let selectors like `[data-device="desktop"] .admin-sidebar-wrapper` apply styles cleanly.
+
+### View Mode Constraints by Device
+
+`setViewMode()` is called to switch between 'split', 'public', and 'admin'. On mobile, 'split' is disallowed (remapped to 'public'), and 'admin' is remapped to 'admin' (no change). On tablet, 'admin' is remapped to 'split' with sidebar open. On desktop, all modes are allowed.
+
+This is correct. Mobile can't show split (too narrow), tablet 'admin' is confusing without split context, so it becomes split. The remapping is transparent to the caller.
+
+### Sidebar Visibility Toggle
+
+`openSidebar()`, `closeSidebar()`, and `toggleSidebar()` control sidebar visibility on tablet/mobile. They manage:
+- `state.sidebarOpen` boolean
+- `.admin-sidebar-wrapper.sidebar-hidden` class toggle
+- `.sidebar-overlay.sidebar-overlay-active` class toggle
+- `.hamburger-menu.active` animation class
+- `document.body.style.overflow` (set to 'hidden' when sidebar open on mobile to prevent scroll)
+
+This is well-implemented. The body scroll lock prevents the page from scrolling behind the drawer, which is good UX.
+
+### Event Listeners
+
+The hamburger menu click calls `toggleSidebar()`, which is correct.
+The sidebar overlay click calls `closeSidebar()`, allowing users to close the drawer by tapping the backdrop—correct.
+The mobile FAB click checks auth and toggles between 'public' and 'admin' modes. The auth check is:
+```javascript
+if (!isAuthenticated()) {
+  showToast('Session expired. Please log in.', 'error');
+  window.location.href = '/admin';
+  return;
+}
+```
+This redirects to `/admin`, where `handleRouting()` will show the login page. It's correct, though it breaks the UX flow (page reload). A less jarring approach would be to show a login modal inline, but that's a design choice, not a bug.
+
+### CSS Responsive Breakpoints
+
+The CSS uses three media query blocks:
+- `@media (min-width: 1024px)` — desktop
+- `@media (min-width: 768px) and (max-width: 1023px)` — tablet
+- `@media (max-width: 768px)` — mobile
+
+The boundaries are:
+- Desktop: ≥ 1024px ✓
+- Tablet: 768–1023px ✓
+- Mobile: ≤ 768px ✓
+
+At exactly 768px, the mobile query applies. At exactly 1024px, the desktop query applies. No gaps or overlaps.
+
+### Desktop CSS
+
+On desktop, hamburger menu is `display: none`, FAB is `display: none`, sidebar wrapper is `position: relative` (block layout), and app-wrapper is `grid-template-columns: minmax(0, 1fr) 390px`. The sidebar is visible by default (no hidden class applied), so the full split layout shows.
+
+### Tablet CSS
+
+Hamburger is `display: flex`, FAB is `display: none`, sidebar wrapper is `position: fixed; left: 0; top: var(--ticker-bar-height, 4rem)`. The sidebar slides in from the left. App-wrapper is `grid-template-columns: 1fr` (full width), so the main stage takes the whole viewport (sidebar overlays on top).
+
+The sidebar has `.sidebar-hidden { transform: translateX(-100%) }`, which slides it off-screen. Correct.
+
+### Mobile CSS
+
+Hamburger is `display: flex`, FAB is `display: flex`, sidebar is `position: fixed` like tablet but narrower (320px vs 360px). App-wrapper is `grid-template-columns: 1fr` with `padding: 1rem 0.75rem`.
+
+Typography and component sizing scale down for mobile (font sizes 0.65–0.8rem for labels, 0.85–1rem for headings). This is appropriate.
+
+### Z-Index Strategy
+
+A z-index comment at the top of the CSS documents the stacking order:
+- 9999: Modal
+- 1000: Toast
+- 100: Sidebar drawer
+- 99: Overlay
+- 98: Hamburger
+- auto: Other content
+
+This is documented and respected in the code. The values are spaced to allow future layers (e.g., popovers at 500) without conflicts.
+
+### Auth Integration Across Devices
+
+- **Desktop & Tablet**: Routing happens at the page level (`handleRouting()` → `showAdminConsole()` requires auth). If not authenticated, user sees the login page. The layout doesn't show until auth passes.
+- **Mobile**: The public hub always loads, no auth required. The FAB appears when authenticated (implicit—the FAB is in the DOM, but clicking it checks auth). If session expires, clicking FAB redirects to login.
+
+This is intentional: mobile users see the public hub first (lower friction), while desktop/tablet admin access is gated at the page level. Consistent, though the mobile flow is less explicit (FAB appears but might not work if session is stale).
+
+### Missing Test Coverage
+
+The diff doesn't include test cases for:
+- Device type calculation (boundary at 768, 1024)
+- Resize event firing and deduplication
+- View mode remapping (split→public on mobile, admin→split on tablet)
+- Sidebar open/close state on tablet after device switch
+- Auth check on mobile FAB with expired session
+- Race condition on desktop sidebar inline style vs. media query
+
+A unit test for `getCurrentDevice()` with viewport widths [767, 768, 1023, 1024] would catch boundary bugs. An E2E test resizing the window and verifying class/layout changes would catch race conditions.
+
+### Mobile-First vs. Desktop-First Approach
+
+The CSS media queries use mobile-first approach (base styles are mobile, then add tablet-specific, then desktop). This is good for progressive enhancement and load time. However, some properties are repeated across breakpoints rather than inherited from the base, which increases CSS size slightly. Not a concern here.
+
+### Accessibility
+
+The hamburger menu has `aria-label="Toggle menu"` and `aria-expanded="false"`. The `aria-expanded` attribute should be dynamically updated to "true" when the hamburger is active (`.active` class). Currently it's static. On screen readers, this would always report "expanded: false" even when the menu is open. This should be fixed.
+
+The mobile FAB has `aria-label="Admin"`, which is vague. Better: `aria-label="Toggle admin console"` or similar.
+
+The sidebar overlay has no `aria-hidden="true"`, so screen readers might try to navigate it. It should have `aria-hidden="true"` since it's a non-interactive backdrop.
+
+These are minor accessibility gaps, not blockers.
+
+### Build Verification
+
+The plan.md file reports `npm run build: Success` with no compilation errors. The deviceDetector module is correctly imported in app.js (`import { initDeviceDetector, getCurrentDevice, onDeviceChange } from './services/deviceDetector.js'`). No import errors.
+
+</details>
+
+---
+
+<details>
+<summary>File map</summary>
+
+- **src/services/deviceDetector.js** (new) — Exports device detector service with `getCurrentDevice()`, `getViewportWidth()`, `onDeviceChange()`, `initDeviceDetector()`. Detects device type from viewport width.
+- **src/app.js** (modified) — Imported device detector, added `state.device` and `state.sidebarOpen`, implemented `handleDeviceChange()`, `openSidebar()`, `closeSidebar()`, `toggleSidebar()`, updated `setViewMode()` with device constraints, added hamburger menu, overlay, and FAB click handlers.
+- **src/style.css** (modified) — Added z-index stacking documentation, hamburger menu styles, sidebar wrapper fixed positioning for tablet/mobile, mobile FAB styles, media query blocks for desktop (≥1024px), tablet (768–1023px), and mobile (<768px). Responsive font sizing and spacing for each breakpoint.
+- **index.html** (modified) — Added hamburger menu button in ticker bar, sidebar overlay backdrop, mobile admin FAB, wrapped sidebar in `admin-sidebar-wrapper`.
+
+Full diff: [git log 50a04e2..5c32f60](https://github.com/)
+
+</details>

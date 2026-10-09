@@ -1,8 +1,11 @@
 {
   "verdict": "APPROVED",
   "findings": [
-    "Admin users restrictive policy syntax — The existing policy on admin_users uses `AS RESTRICTIVE FOR INSERT, UPDATE, DELETE USING (false)`, which is non-standard. Standard syntax is `AS RESTRICTIVE FOR ALL USING (false) WITH CHECK (false)`. This policy was not modified and will not re-execute if the migration is rerun (no DROP POLICY IF EXISTS protection). This is a pre-existing issue, not introduced by this change.",
-    "Link clicks restrictive policy misses SELECT in restrictive block — The link_clicks table has a permissive INSERT policy and a separate restrictive SELECT policy. However, if another statement type (UPDATE, DELETE) is attempted, it will fall through without a restrictive check and may default to allow. Best practice is to combine all restrictive operations in one policy or ensure UPDATE/DELETE are explicitly blocked."
+    "Inline style overrides on desktop sidebar may race with media query transitions during resize—position/transform reset is correct but asymmetric with media query approach. Consider using data-attribute selectors instead.",
+    "Mobile FAB auth check is deferred (not tested at init)—session can expire while user views public hub, then FAB click redirects to login. Flow works but lacks E2E test coverage.",
+    "Hamburger menu aria-expanded attribute is static; should be dynamically updated when menu opens/closes for screen reader accuracy.",
+    "Mobile FAB aria-label is too generic ('Admin'); should be more descriptive ('Toggle admin console').",
+    "Sidebar overlay lacks aria-hidden='true'; screen readers may try to navigate it."
   ],
   "reviewDoc": "d:\\ITHub\\ITH_LINKTREE\\.agents\\tasks\\review.md"
 }

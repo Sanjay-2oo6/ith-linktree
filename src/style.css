@@ -2336,6 +2336,23 @@ body.device-desktop { --current-device: 'desktop'; }
 
 
 /* ==========================================================================
+   PUBLIC HUB LAYOUT (FULL-WIDTH SINGLE COLUMN)
+   ========================================================================== */
+
+.public-hub {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+
+.public-content {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+/* ==========================================================================
    LOGIN PAGE STYLES
    ========================================================================== */
 
