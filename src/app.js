@@ -509,8 +509,9 @@ export function refreshUI() {
 
 /**
  * Handle Admin Form Submit (Add or Edit)
+ * Supabase-first CRUD: writes to Supabase first, then localStorage
  */
-export function handleAdminFormSubmit() {
+export async function handleAdminFormSubmit() {
   if (!elements.adminForm) return;
 
   if (!isAuthenticated()) {
@@ -541,11 +542,21 @@ export function handleAdminFormSubmit() {
   }
 
   if (editId) {
+    // Edit mode: try Supabase first
     const updated = updateLink(editId, { title, url, featured });
-    state.links = getLinks();
+    
     if (isSupabaseConnected() && updated) {
-      syncLinkToRemote(updated);
+      const supabaseSuccess = await syncLinkToRemote(updated);
+      if (!supabaseSuccess) {
+        showToast('Failed to sync to Supabase. Changes saved locally.', 'error');
+        state.links = getLinks();
+        refreshUI();
+        resetAdminForm();
+        return;
+      }
     }
+    
+    state.links = getLinks();
     logAuditEvent('UPDATE', {
       linkId: editId,
       changes: { title, url, featured }
@@ -553,11 +564,21 @@ export function handleAdminFormSubmit() {
     showToast(`Updated "${title}" successfully!`);
     resetAdminForm();
   } else {
+    // Add mode: create link locally first to get ID, then sync to Supabase
     const newLink = addLink({ title, url, featured });
-    state.links = getLinks();
+    
     if (isSupabaseConnected() && newLink) {
-      syncLinkToRemote(newLink);
+      const supabaseSuccess = await syncLinkToRemote(newLink);
+      if (!supabaseSuccess) {
+        showToast('Failed to sync to Supabase. Changes saved locally.', 'error');
+        state.links = getLinks();
+        refreshUI();
+        resetAdminForm();
+        return;
+      }
     }
+    
+    state.links = getLinks();
     logAuditEvent('CREATE', {
       linkId: newLink.id,
       changes: { title, url, featured }
@@ -613,48 +634,71 @@ export function startEditLink(id) {
 
 /**
  * Handle Admin Item Actions (Reorder, Star, Edit, Delete)
+ * Supabase-first CRUD: writes to Supabase first before updating state
  */
-export function handleAdminAction({ action, linkId }) {
+export async function handleAdminAction({ action, linkId }) {
   switch (action) {
-    case 'up':
-      moveLink(linkId, 'up');
-      state.links = getLinks();
-      // Fix 2: Sync reorder to Supabase
+    case 'up': {
+      const movedLinks = moveLink(linkId, 'up');
+      state.links = movedLinks;
+      
+      // Sync all affected links to Supabase
       if (isSupabaseConnected()) {
-        const movedLink = state.links.find(l => l.id === linkId);
-        if (movedLink) syncLinkToRemote(movedLink);
+        const movedLink = movedLinks.find(l => l.id === linkId);
+        if (movedLink) {
+          const success = await syncLinkToRemote(movedLink);
+          if (!success) {
+            showToast('Failed to sync reorder to Supabase', 'error');
+            break;
+          }
+        }
       }
       refreshUI();
       break;
+    }
 
-    case 'down':
-      moveLink(linkId, 'down');
-      state.links = getLinks();
-      // Fix 2: Sync reorder to Supabase
+    case 'down': {
+      const movedLinks = moveLink(linkId, 'down');
+      state.links = movedLinks;
+      
+      // Sync all affected links to Supabase
       if (isSupabaseConnected()) {
-        const movedLink = state.links.find(l => l.id === linkId);
-        if (movedLink) syncLinkToRemote(movedLink);
+        const movedLink = movedLinks.find(l => l.id === linkId);
+        if (movedLink) {
+          const success = await syncLinkToRemote(movedLink);
+          if (!success) {
+            showToast('Failed to sync reorder to Supabase', 'error');
+            break;
+          }
+        }
       }
       refreshUI();
       break;
+    }
 
-    case 'star':
+    case 'star': {
       toggleFeatured(linkId);
       state.links = getLinks();
-      // Fix 2: Sync featured toggle to Supabase
       const updated = state.links.find(l => l.id === linkId);
+      
       if (isSupabaseConnected() && updated) {
-        syncLinkToRemote(updated);
+        const success = await syncLinkToRemote(updated);
+        if (!success) {
+          showToast('Failed to sync featured toggle to Supabase', 'error');
+          break;
+        }
       }
+      
       refreshUI();
       showToast(updated?.featured ? 'Link featured!' : 'Link highlight removed');
       break;
+    }
 
     case 'edit':
       startEditLink(linkId);
       break;
 
-    case 'delete':
+    case 'delete': {
       const target = state.links.find(l => l.id === linkId);
       const targetTitle = target ? target.title : 'Link';
       showConfirmModal({
@@ -662,12 +706,19 @@ export function handleAdminAction({ action, linkId }) {
         message: `Are you sure you want to delete "${targetTitle}"?`,
         confirmText: 'YES, DELETE',
         confirmColor: 'danger',
-        onConfirm: () => {
+        onConfirm: async () => {
+          // Delete from Supabase first
+          if (isSupabaseConnected()) {
+            const supabaseSuccess = await deleteRemoteLink(linkId);
+            if (!supabaseSuccess) {
+              showToast('Failed to delete from Supabase', 'error');
+              return;
+            }
+          }
+          
+          // Then delete from localStorage
           deleteLink(linkId);
           state.links = getLinks();
-          if (isSupabaseConnected()) {
-            deleteRemoteLink(linkId);
-          }
           logAuditEvent('DELETE', {
             linkId,
             changes: { title: targetTitle }
@@ -680,6 +731,7 @@ export function handleAdminAction({ action, linkId }) {
         }
       });
       break;
+    }
   }
 }
 
