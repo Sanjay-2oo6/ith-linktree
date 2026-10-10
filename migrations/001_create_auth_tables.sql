@@ -113,9 +113,13 @@ ALTER TABLE admin_stats ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow public read links" ON links;
 CREATE POLICY "Allow public read links" ON links FOR SELECT USING (true);
 
--- links: Restrict modifications to service role
+-- links: Restrict write operations to service role only (SELECT remains open via the permissive policy above)
 DROP POLICY IF EXISTS "Restrict links modifications" ON links;
-CREATE POLICY "Restrict links modifications" ON links AS RESTRICTIVE FOR ALL USING (false) WITH CHECK (false);
+DROP POLICY IF EXISTS "Restrict links modifications update" ON links;
+DROP POLICY IF EXISTS "Restrict links modifications delete" ON links;
+CREATE POLICY "Restrict links modifications" ON links AS RESTRICTIVE FOR INSERT WITH CHECK (false);
+CREATE POLICY "Restrict links modifications update" ON links AS RESTRICTIVE FOR UPDATE USING (false);
+CREATE POLICY "Restrict links modifications delete" ON links AS RESTRICTIVE FOR DELETE USING (false);
 
 -- link_clicks: Allow public INSERT (click tracking)
 DROP POLICY IF EXISTS "Allow public click tracking" ON link_clicks;

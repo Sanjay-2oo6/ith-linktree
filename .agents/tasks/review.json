@@ -1,5 +1,14 @@
 {
   "verdict": "APPROVED",
-  "findings": [],
+  "findings": [
+    {
+      "issue": "Manual database seeding required",
+      "description": "The seeds.sql file must be manually executed in the Supabase SQL Editor before links appear. The app no longer auto-seeds itself. If a user skips this step, they see an empty dashboard until manually adding a link or running the seed."
+    },
+    {
+      "issue": "No auto-migration from localStorage to Supabase",
+      "description": "Existing users with links already stored in localStorage will not see them in the admin or public view if Supabase is empty. If Supabase is populated, localStorage is refreshed from it (overwriting any stale local data). The user must either manually re-enter links in admin view or ensure seeds.sql is executed."
+    }
+  ],
   "reviewDoc": "d:\\ITHub\\ITH_LINKTREE\\.agents\\tasks\\review.md"
 }

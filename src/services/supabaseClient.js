@@ -3,19 +3,30 @@
  */
 
 import { createClient } from '@supabase/supabase-js';
-import { API_KEYS, getSupabaseUrl, setSupabaseUrl } from '../config.js';
+import { API_KEYS } from '../config.js';
 
 let supabaseClient = null;
 
 export function getSupabase() {
-  const url = getSupabaseUrl();
-  if (!url) return null;
+  const url = import.meta.env.VITE_SUPABASE_URL;
+  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+  
+  console.log('🔧 getSupabase called');
+  console.log('   URL:', url?.substring(0, 30) + '...' || '❌ missing');
+  console.log('   Key:', anonKey?.substring(0, 20) + '...' || '❌ missing');
+  
+  if (!url || !anonKey) {
+    console.error('❌ Supabase credentials missing');
+    return null;
+  }
 
   if (!supabaseClient) {
     try {
-      supabaseClient = createClient(url, API_KEYS.SUPABASE_PUBLISHABLE_KEY);
+      console.log('📦 Creating Supabase client with createClient()...');
+      supabaseClient = createClient(url, anonKey);
+      console.log('✅ Supabase client created successfully');
     } catch (e) {
-      console.error('Failed to initialize Supabase client:', e);
+      console.error('❌ Failed to create Supabase client:', e.message);
       return null;
     }
   }
@@ -23,26 +34,39 @@ export function getSupabase() {
 }
 
 export function isSupabaseConnected() {
-  return Boolean(getSupabaseUrl());
+  const url = import.meta.env.VITE_SUPABASE_URL;
+  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+  return Boolean(url && anonKey);
 }
 
 export async function fetchRemoteLinks() {
   const client = getSupabase();
-  if (!client) return null;
+  if (!client) {
+    console.error('❌ Supabase client is NULL - connection failed');
+    return null;
+  }
 
   try {
+    console.log('🔄 Fetching links from Supabase (no filters)...');
     const { data, error } = await client
       .from('links')
       .select('*')
       .order('display_order', { ascending: true });
 
     if (error) {
-      console.warn('Supabase fetch error:', error.message);
+      console.error('❌ Supabase fetch error:', error.message, error.code, error.details);
       return null;
     }
-    return data;
+    
+    console.log('✅ Fetched', data?.length || 0, 'links:', data);
+    
+    // Filter for active=true in JavaScript if needed
+    const activeLinks = data?.filter(link => link.active === true) || [];
+    console.log('✅ Active links after JS filter:', activeLinks.length);
+    
+    return activeLinks;
   } catch (err) {
-    console.warn('Supabase remote query failed:', err.message);
+    console.error('❌ Supabase remote query failed:', err.message, err);
     return null;
   }
 }

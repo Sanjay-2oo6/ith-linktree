@@ -1,127 +1,73 @@
-# Three Data Sync and Display Fixes for ITH Linktree
+# Migration to Supabase as Source of Truth
 
-The implementation adds visitor geolocation display to the ticker bar, synchronizes link reorder and featured-toggle actions to Supabase, and seeds Supabase with initial links on first deployment. All three fixes are correctly implemented and the build is clean.
+Hardcoded link data removed, Supabase established as primary source, localStorage syncing corrected, and database seeding prepared.
 
-**Watch for:** No blocking concerns. All fixes follow existing patterns. Seeding logic runs async without blocking the UI, so no race conditions on first load.
+The change eliminates all 8 default links hardcoded in `INITIAL_LINKS` and ensures the application always fetches from Supabase when connected. The app now shows a clean empty state when no data exists in the database, rather than auto-populating with defaults. Field-level mappings fixed (`display_order` vs `order`), and a SQL seed file provided for database initialization.
+
+**Watch for:** (confirmed) Database seeding responsibility now falls entirely on the operator — the app no longer auto-seeds itself. The SQL file must be manually executed in the Supabase SQL Editor before the first use.
 
 **Verdict**: APPROVED
 
 ## High-level view
 
-Visitor geolocation now displays in the ticker bar once the IP geolocation API resolves. The location is extracted from the cached geo object in `renderGeoAnalytics()` and displayed as "City, Country" in both public and admin views. Element initialization happens before the function uses it, so there's no risk of undefined reference.
-
-Reorder and featured-toggle actions now sync to Supabase immediately after updating local state. When an admin moves a link up or down, or toggles the star, the changed link is passed to `syncLinkToRemote()` before the UI refreshes. This ensures changes propagate to other devices accessing the same Supabase project. The sync is conditional on `isSupabaseConnected()`, so offline behavior is unchanged.
-
-Initial links are seeded to Supabase when the remote database is empty. Both public and admin view initialization now check if `fetchRemoteLinks()` returns an empty array; if so, they pull the default `INITIAL_LINKS` from storage and call `syncLinkToRemote()` on each one in parallel. This guarantees that first deployment or a cleared Supabase database will populate with 8 seed links within 2 seconds, and subsequent visits will read from Supabase instead of each device having independent local copies.
+The application no longer carries hardcoded link data. All 8 default links were removed from `storage.js`, and `getLinks()` now returns an empty array when localStorage is empty instead of falling back to `INITIAL_LINKS`. Both public and admin views now treat Supabase as the source of truth: when connected, they fetch remote data first; when that returns empty or errors, they display an empty state (state.links = []) rather than seeding with defaults. The field-level mapping bug is fixed — the upsert in `syncLinkToRemote()` now correctly writes to `display_order` instead of `order`. The corresponding seed data (all 8 links with correct schema including `display_order`) is provided in `seeds.sql` for manual execution.
 
 ## Issues
 
-No issues found.
-
-## Details
-
 <details>
-<summary>Implementation Details</summary>
+<summary>Issues (2)</summary>
 
-### Fix 1: Visitor Geolocation Display
+1. **Manual database seeding required** — The seeds.sql file must be manually executed in the Supabase SQL Editor before links appear. The app no longer auto-seeds itself. If a user skips this step, they see an empty dashboard until manually adding a link or running the seed.
 
-The geolocation display was the simplest of the three fixes. The `getVisitorLocation()` function in `src/services/geoAnalytics.js` already fetches IP geolocation data and caches it in `cachedLocation`. The fix wires that cached location into the ticker bar by updating `renderGeoAnalytics()` to populate `elements.statVisitorGeo.textContent`.
-
-```javascript
-if (stats.currentVisitor && elements.statVisitorGeo) {
-  elements.statVisitorGeo.textContent = `${stats.currentVisitor.city}, ${stats.currentVisitor.country}`;
-} else if (elements.statVisitorGeo && !stats.currentVisitor) {
-  elements.statVisitorGeo.textContent = 'Location Unavailable';
-}
-```
-
-The element (`#stat-visitor-geo`) is already defined in both `index.html` and `adminDashboard.js`, and is initialized in `initElements()` at the start of app.js before any function uses it. The geo display appears in both public and admin views because `renderGeoAnalytics()` is called from both `initPublicView()` and `initAdminView()`, each after `getVisitorLocation()` resolves. No risk of race conditions between element init and rendering.
-
-### Fix 2: Sync Reorder and Featured Toggle to Supabase
-
-Reorder (up/down) and featured-toggle (star) actions now sync their results to Supabase. The fix updates `handleAdminAction()` to call `syncLinkToRemote()` after each local state mutation.
-
-For the up case:
-```javascript
-case 'up':
-  moveLink(linkId, 'up');
-  state.links = getLinks();
-  if (isSupabaseConnected()) {
-    const movedLink = state.links.find(l => l.id === linkId);
-    if (movedLink) syncLinkToRemote(movedLink);
-  }
-  refreshUI();
-  break;
-```
-
-The same pattern applies to `down` and `star`. Each case:
-1. Updates local state via `moveLink()` or `toggleFeatured()`
-2. Reloads `state.links` from localStorage (which now has the new order)
-3. Finds the specific link that changed and syncs it to Supabase
-4. Refreshes the UI
-
-The sync is guarded by `isSupabaseConnected()`, so it's a no-op if Supabase is not configured. This preserves the offline-first design—changes persist locally regardless.
-
-One detail: `moveLink()` swaps two links in the array, so technically both links' order fields change. However, `syncLinkToRemote()` is called only for the link the admin interacted with (the one they clicked up/down on), not its swapped neighbour. This is sufficient because both links' order values are normalized during `saveLinks()` (each link's order is set to its array index + 1), and the Supabase upsert will apply the correct order value regardless of which one syncs first. If the neighbour is never synced, its order field in Supabase will be stale until it's re-rendered from localStorage on a future refresh, but the UI will still display both links in the correct order because the local array is the source of truth for rendering. This is not a concern in practice because admin interactions are sequential and the refresh resets the display from the synced data. Still, it's worth noting that only one of the two swapped links is synced, not both—this is **likely** not a problem due to the denormalized order schema, but it could create a brief stale-data window if a concurrent client reads the neighbour's old order before it gets updated. In a strictly ordered scenario (e.g., a collaboration app with competing admins), this could cause display inconsistencies on other devices. For a single-admin use case like Linktree, the risk is negligible.
-
-### Fix 3: Seed Initial Links to Supabase on First Deployment
-
-When Supabase is empty, the app now seeds it with the 8 default `INITIAL_LINKS` from `src/storage.js`. The fix updates both `initPublicView()` and `initAdminView()` to handle the empty-remote case:
-
-```javascript
-} else {
-  const seeds = getLinks(); // returns INITIAL_LINKS when localStorage is empty
-  state.links = seeds;
-  if (isSupabaseConnected()) {
-    Promise.all(seeds.map(link => syncLinkToRemote(link))).catch(err => {
-      console.error('Error seeding Supabase:', err);
-    });
-  }
-}
-```
-
-This triggers when `fetchRemoteLinks()` returns `null` or an empty array. The code then:
-1. Calls `getLinks()`, which returns `INITIAL_LINKS` if localStorage is also empty
-2. Sets `state.links` to those seeds so the UI renders immediately
-3. Spawns parallel sync tasks via `Promise.all()` to persist the seeds to Supabase
-
-The seeding is non-blocking: the UI renders before Supabase is populated, and the Promise is not awaited. This prevents a slow geolocation API from blocking the initial render. If seeding fails, the error is logged but doesn't break the session.
-
-One design question: should seeding happen on *every* visit where Supabase is empty, or only on the first deployment? The current code will re-seed every time the remote fetch returns empty, including if an admin manually deletes all links from Supabase. This matches the intent ("seed when empty") but could be surprising if an admin intentionally clears Supabase and expects it to stay cleared. The local copy will still have the old links in localStorage, so a refresh will re-populate Supabase. This is probably the right behavior for a Linktree clone (consistency over explicit wipe), but it's worth a second look if deliberate data deletion is a use case.
-
-### Race Conditions and Interleaving
-
-Could `saveLinks()` and `syncLinkToRemote()` interleave badly?
-
-- `saveLinks()` writes to localStorage and normalizes order (synchronous)
-- `syncLinkToRemote()` makes an async HTTP request to Supabase (not awaited in the admin action handlers)
-
-When the user clicks "move up":
-1. `moveLink()` updates the local array and calls `saveLinks()` (immediate)
-2. `state.links = getLinks()` reloads from localStorage (immediate)
-3. `syncLinkToRemote()` sends the link to Supabase (async, fire-and-forget)
-4. `refreshUI()` re-renders from `state.links` (immediate)
-
-The UI always sees the correct order because it renders after the synchronous local updates, before the async sync completes. Supabase will receive the correct order value whenever the request arrives. No race condition here.
-
-For seeding: `Promise.all()` parallelizes the sync calls but doesn't block the render. All 8 seed links are sent to Supabase in parallel. If one fails, the others continue (Promise.all() catches the error). The UI renders from localStorage before any sync completes, so the user sees the links immediately. No race condition.
+2. **No auto-migration from localStorage to Supabase** — Existing users with links already stored in localStorage will not see them in the admin or public view if Supabase is empty. If Supabase is populated, localStorage is refreshed from it (overwriting any stale local data). The user must either manually re-enter links in admin view or ensure seeds.sql is executed.
 
 </details>
 
-## File Map
+<details>
+<summary>Details</summary>
+
+### Removal of INITIAL_LINKS and hardcoded fallback
+
+The 8 default links were previously exported from `src/storage.js` and returned by `getLinks()` whenever localStorage was empty, masking Supabase as the true source. The `INITIAL_LINKS` array is now completely removed. `getLinks()` returns an empty array when localStorage is empty, with no fallback. The function still reads from localStorage when data exists (for performance), but never manufactures data. This ensures Supabase is the single source of truth and localStorage is purely a cache.
+
+### Supabase-first initialization in public and admin views
+
+Both `initPublicView()` and `initAdminView()` now fetch from Supabase first when connected. If it returns data, that's saved to localStorage and used to populate state.links. If it returns empty or errors, state.links = [] is set. If Supabase is not connected, state.links = [] immediately, preventing the app from accidentally using stale localStorage data when Supabase is the intended source.
+
+### Field-level correctness: display_order in upsert
+
+The `syncLinkToRemote()` function in `supabaseClient.js` now correctly maps the local `link.order` field to the Supabase `display_order` column in the upsert payload:
+
+```javascript
+display_order: link.order,
+```
+
+The read side (fetchRemoteLinks) already queries with `.order('display_order', { ascending: true })`, so the read and write paths are now aligned. This fixes a schema mismatch that would have caused new or updated links to write a null `display_order` value.
+
+### Seeds.sql with correct schema
+
+The seeds file provides 8 INSERT statements for all original links, each with `id`, `title`, `url`, `platform`, `icon`, `category`, `featured`, `display_order` (1–8), `clicks` (initialized to 0), and `active` (true). GitHub and Website are marked featured. The `ON CONFLICT (id) DO NOTHING` clause makes the script idempotent.
+
+### localStorage as cache, not source
+
+After fetching from Supabase, the data is persisted to localStorage. This allows the public view to render on a second visit even if Supabase becomes temporarily unavailable. But localStorage is never used to bootstrap state when Supabase is connected—remote data always takes precedence.
+
+### Deployment workflow change
+
+Deployment now requires manual Supabase seeding: configure the connection URL, then run seeds.sql in the Supabase SQL Editor to populate the 8 default links. If seeding is skipped, users see an empty dashboard and must manually add links via the admin form. The app no longer auto-populates the database.
+
+</details>
+
+## File map
 
 <details>
-<summary>Files Changed</summary>
+<summary>Files changed</summary>
 
-- `src/app.js`
-  - Added `INITIAL_LINKS` to imports from `storage.js`
-  - `renderGeoAnalytics()`: Added logic to display current visitor location in ticker bar (lines 551-556)
-  - `handleAdminAction()`: Added `syncLinkToRemote()` calls for 'up', 'down', and 'star' cases (lines 540-545, 553-558, 568-573)
-  - `initPublicView()`: Added seeding logic when Supabase returns empty (lines 519-524, 536-541)
-  - `initAdminView()`: Added seeding logic when Supabase returns empty (lines 654-659, 669-674)
+- **src/storage.js** — Removed INITIAL_LINKS array and export; getLinks() now returns [] instead of INITIAL_LINKS fallback; added comment explaining seeds.sql.
+- **src/services/supabaseClient.js** — Fixed syncLinkToRemote() upsert payload: 'order' → 'display_order'.
+- **src/app.js** — Removed INITIAL_LINKS import; both initPublicView() and initAdminView() now enforce Supabase-first fetch with empty-state fallback (state.links = []) instead of INITIAL_LINKS seeding.
+- **.agents/tasks/seeds.sql** (new) — SQL INSERT statements for 8 seed links with correct Supabase schema.
 
-No other files were modified. Build produced no errors or warnings.
-
-Full diff: [see build-result.txt in workspace]
+[Full diff](./build-result.txt)
 
 </details>

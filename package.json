@@ -8,7 +8,9 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node test-e2e.js && node test-apis.js"
+    "test": "node test-e2e.js && node test-apis.js",
+    "verify-fix": "node scripts/verify-fix.js",
+    "apply-migration": "node scripts/apply-migration-via-api.js"
   },
   "devDependencies": {
     "jsdom": "^29.1.1",

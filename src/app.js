@@ -761,9 +761,11 @@ export function initPublicView() {
         getProfile(); // Ensure profile is initialized
         const savedLinks = saveLinks(remoteData);
         state.links = savedLinks;
+        console.log('✅ Loaded', state.links.length, 'links from Supabase');
       } else {
         // No links in Supabase - show empty state
         state.links = [];
+        console.warn('❌ No links returned from Supabase');
       }
       attachPublicViewListeners();
       updateTickerStats();
