@@ -4,11 +4,12 @@
  */
 
 import { API_KEYS } from '../config.js';
+import { insertClickEvent } from './supabaseClient.js';
 
 const STORAGE_KEY = 'ith_geo_click_events';
 const SESSION_GEO_KEY = 'ith_session_visitor_geo';
 
-let cachedLocation = null;
+export let cachedLocation = null;
 
 export async function getVisitorLocation() {
   if (cachedLocation) return cachedLocation;
@@ -73,6 +74,11 @@ export async function recordClickEvent(link) {
   } catch (e) {
     console.error('Failed to record click event:', e);
   }
+
+  // Persist click to Supabase (fire and forget)
+  insertClickEvent(link.id, geo?.country, geo?.city).catch(err => {
+    // Silently ignore Supabase sync errors
+  });
 
   return event;
 }

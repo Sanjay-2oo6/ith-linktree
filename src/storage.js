@@ -16,105 +16,6 @@ export const DEFAULT_PROFILE = {
   bio: 'Every project, social profile, community server, and documentation repo in one command center.'
 };
 
-export const INITIAL_LINKS = [
-  {
-    id: 'link_01',
-    title: 'Open-Source Repositories',
-    url: 'https://github.com/innotech-hub',
-    platform: 'GitHub',
-    icon: 'fa-brands fa-github',
-    category: 'CODE',
-    featured: true,
-    clicks: 1420,
-    order: 1,
-    active: true
-  },
-  {
-    id: 'link_02',
-    title: 'Official Innotech Hub Website',
-    url: 'https://innotechhub.in',
-    platform: 'Website',
-    icon: 'fa-solid fa-globe',
-    category: 'WEB',
-    featured: true,
-    clicks: 980,
-    order: 2,
-    active: true
-  },
-  {
-    id: 'link_03',
-    title: 'Instagram',
-    url: 'https://www.instagram.com/innotechhub.official/',
-    platform: 'Instagram',
-    icon: 'fa-brands fa-instagram',
-    category: 'SOCIAL',
-    featured: false,
-    clicks: 760,
-    order: 3,
-    active: true
-  },
-  {
-    id: 'link_04',
-    title: 'LinkedIn Company Page',
-    url: 'https://www.linkedin.com/company/innotechhub-official',
-    platform: 'LinkedIn',
-    icon: 'fa-brands fa-linkedin',
-    category: 'SOCIAL',
-    featured: false,
-    clicks: 615,
-    order: 4,
-    active: true
-  },
-  {
-    id: 'link_05',
-    title: 'YouTube Channel & Media',
-    url: 'https://www.youtube.com/@innotechhub.official',
-    platform: 'YouTube',
-    icon: 'fa-brands fa-youtube',
-    category: 'MEDIA',
-    featured: false,
-    clicks: 540,
-    order: 5,
-    active: true
-  },
-  {
-    id: 'link_06',
-    title: 'X (Twitter) Updates',
-    url: 'https://x.com/InnotechH93449',
-    platform: 'X / Twitter',
-    icon: 'fa-brands fa-x-twitter',
-    category: 'SOCIAL',
-    featured: false,
-    clicks: 430,
-    order: 6,
-    active: true
-  },
-  {
-    id: 'link_07',
-    title: 'Official Discord Community',
-    url: 'https://discord.gg/innotechhub',
-    platform: 'Discord',
-    icon: 'fa-brands fa-discord',
-    category: 'COMMUNITY',
-    featured: false,
-    clicks: 890,
-    order: 7,
-    active: true
-  },
-  {
-    id: 'link_08',
-    title: 'Direct Developer Inquiries',
-    url: 'mailto:contact@innotechhub.in',
-    platform: 'Email',
-    icon: 'fa-solid fa-envelope',
-    category: 'COMMUNITY',
-    featured: false,
-    clicks: 210,
-    order: 8,
-    active: true
-  }
-];
-
 export function getProfile() {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.PROFILE);
@@ -141,19 +42,17 @@ export function getLinks() {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.LINKS);
     if (!raw) {
-      saveLinks(INITIAL_LINKS);
-      return [...INITIAL_LINKS];
+      return [];
     }
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-      saveLinks(INITIAL_LINKS);
-      return [...INITIAL_LINKS];
+    if (!Array.isArray(parsed)) {
+      return [];
     }
     // Sort by order ascending
     return parsed.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   } catch (e) {
     console.error('Error loading links from localStorage:', e);
-    return [...INITIAL_LINKS];
+    return [];
   }
 }
 
@@ -260,9 +159,4 @@ export function incrementClicks(id) {
     return link.clicks;
   }
   return 0;
-}
-
-export function resetToDefault() {
-  saveProfile(DEFAULT_PROFILE);
-  return saveLinks(INITIAL_LINKS);
 }

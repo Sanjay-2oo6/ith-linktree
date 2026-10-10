@@ -12,12 +12,13 @@ import {
   deleteLink,
   moveLink,
   toggleFeatured,
-  incrementClicks
+  incrementClicks,
+  saveLinks
 } from './storage.js';
 import { fetchLinkPreview } from './services/linkPreview.js';
 import { getVisitorLocation, recordClickEvent, getGeoStats } from './services/geoAnalytics.js';
 import { getSupabaseUrl, setSupabaseUrl } from './config.js';
-import { isSupabaseConnected, syncLinkToRemote, deleteRemoteLink, fetchRemoteLinks } from './services/supabaseClient.js';
+import { isSupabaseConnected, syncLinkToRemote, deleteRemoteLink, fetchRemoteLinks, fetchLiveStats, insertClickEvent } from './services/supabaseClient.js';
 import { isAuthenticated, getCurrentAdmin, logout, logAuditEvent } from './services/auth.js';
 import { createLoginPage, attachLoginHandlers } from './ui/loginPage.js';
 import { buildAdminHTML, attachAdminEventListeners } from './ui/adminDashboard.js';
@@ -153,6 +154,7 @@ export function showToast(message, type = 'success', duration = 2800) {
  * Update Top Ticker Bar Statistics
  */
 export function updateTickerStats() {
+  // Local fallback stats (shown while async fetch is pending)
   const activeLinks = state.links.filter(l => l.active !== false);
   const totalClicks = state.links.reduce((acc, curr) => acc + (Number(curr.clicks) || 0), 0);
   const uniquePlatforms = new Set(state.links.map(l => l.platform)).size;
@@ -162,6 +164,19 @@ export function updateTickerStats() {
   if (elements.tickerPlatforms) elements.tickerPlatforms.textContent = uniquePlatforms;
   if (elements.adminLinksCount) elements.adminLinksCount.textContent = state.links.length;
   if (elements.adminTabLinksCount) elements.adminTabLinksCount.textContent = state.links.length;
+
+  // Fetch and update with live stats from Supabase
+  if (isSupabaseConnected()) {
+    fetchLiveStats().then(stats => {
+      if (stats) {
+        if (elements.tickerActiveLinks) elements.tickerActiveLinks.textContent = stats.activeLinks;
+        if (elements.tickerTotalClicks) elements.tickerTotalClicks.textContent = stats.totalClicks.toLocaleString();
+        if (elements.tickerPlatforms) elements.tickerPlatforms.textContent = stats.platformCount;
+      }
+    }).catch(err => {
+      // Silently ignore errors; local stats already shown
+    });
+  }
 }
 
 /**
@@ -659,6 +674,60 @@ export function handleLogout() {
 export function initPublicView() {
   initElements();
   
+  // Show loading state in ticker stats
+  if (elements.tickerActiveLinks) elements.tickerActiveLinks.textContent = '...';
+  if (elements.tickerTotalClicks) elements.tickerTotalClicks.textContent = '...';
+  if (elements.tickerPlatforms) elements.tickerPlatforms.textContent = '...';
+  
+  // Fetch from Supabase first (before rendering)
+  if (isSupabaseConnected()) {
+    fetchRemoteLinks().then(remoteData => {
+      if (remoteData && Array.isArray(remoteData)) {
+        // Save to localStorage and update state
+        getProfile(); // Ensure profile is initialized
+        const savedLinks = saveLinks(remoteData);
+        state.links = savedLinks;
+        showToast('Links synced from Supabase', 'info');
+      } else {
+        // Supabase fetch failed; use whatever is in localStorage
+        state.links = getLinks();
+        if (state.links.length === 0) {
+          showToast('Could not reach Supabase — showing cached links', 'info');
+        }
+      }
+      attachPublicViewListeners();
+      updateTickerStats();
+      renderPublicLinksGrid();
+      getVisitorLocation().then(() => {
+        renderGeoAnalytics();
+      });
+    }).catch(err => {
+      // Fallback on error
+      state.links = getLinks();
+      showToast('Could not reach Supabase — showing cached links', 'info');
+      attachPublicViewListeners();
+      updateTickerStats();
+      renderPublicLinksGrid();
+      getVisitorLocation().then(() => {
+        renderGeoAnalytics();
+      });
+    });
+  } else {
+    // Supabase not connected; use localStorage
+    state.links = getLinks();
+    attachPublicViewListeners();
+    updateTickerStats();
+    renderPublicLinksGrid();
+    getVisitorLocation().then(() => {
+      renderGeoAnalytics();
+    });
+  }
+}
+
+/**
+ * Attach public view event listeners (extracted for reuse)
+ */
+function attachPublicViewListeners() {
   // Set up public-only event listeners
   if (elements.searchInput) {
     elements.searchInput.addEventListener('input', (e) => {
@@ -712,15 +781,6 @@ export function initPublicView() {
   if (elements.modalCloseBtn) {
     elements.modalCloseBtn.addEventListener('click', hideConfirmModal);
   }
-
-  // Update UI
-  updateTickerStats();
-  renderPublicLinksGrid();
-
-  // Fetch visitor geo
-  getVisitorLocation().then(() => {
-    renderGeoAnalytics();
-  });
 }
 
 /**
@@ -733,6 +793,35 @@ export function initAdminView() {
   // Re-initialize element references with full set
   initElements();
 
+  // Show loading state in ticker stats
+  if (elements.tickerActiveLinks) elements.tickerActiveLinks.textContent = '...';
+  if (elements.tickerTotalClicks) elements.tickerTotalClicks.textContent = '...';
+  if (elements.tickerPlatforms) elements.tickerPlatforms.textContent = '...';
+
+  // Fetch from Supabase first
+  if (isSupabaseConnected()) {
+    fetchRemoteLinks().then(remoteData => {
+      if (remoteData && Array.isArray(remoteData)) {
+        const savedLinks = saveLinks(remoteData);
+        state.links = savedLinks;
+      } else {
+        state.links = getLinks();
+      }
+      attachAdminViewListeners();
+    }).catch(err => {
+      state.links = getLinks();
+      attachAdminViewListeners();
+    });
+  } else {
+    state.links = getLinks();
+    attachAdminViewListeners();
+  }
+}
+
+/**
+ * Attach admin view event listeners and render (extracted for reuse)
+ */
+function attachAdminViewListeners() {
   // Attach admin event listeners
   const helpers = {
     showToast,
@@ -761,14 +850,6 @@ export function initAdminView() {
   getVisitorLocation().then(() => {
     renderGeoAnalytics();
   });
-
-  // Sync from Supabase if connected
-  if (isSupabaseConnected()) {
-    fetchRemoteLinks().then(() => {
-      state.links = getLinks();
-      refreshUI();
-    });
-  }
 }
 
 /**

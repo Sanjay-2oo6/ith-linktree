@@ -54,7 +54,7 @@ export function buildAdminHTML() {
           <!-- Studio Navigation Tabs Bar -->
           <div class="studio-tabs-row" id="studio-tabs" role="tablist">
             <button type="button" class="studio-tab-btn active" data-tab="links">
-              <i class="fa-solid fa-list-check"></i> LINKS (<span id="admin-tab-links-count">8</span>)
+              <i class="fa-solid fa-list-check"></i> LINKS (<span id="admin-tab-links-count">0</span>)
             </button>
             <button type="button" class="studio-tab-btn" data-tab="geo">
               <i class="fa-solid fa-earth-americas"></i> GEO ANALYTICS
