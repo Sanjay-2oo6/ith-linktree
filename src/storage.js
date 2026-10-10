@@ -16,6 +16,9 @@ export const DEFAULT_PROFILE = {
   bio: 'Every project, social profile, community server, and documentation repo in one command center.'
 };
 
+// INITIAL_LINKS have been removed. Seeds are now managed via seeds.sql in the .agents/tasks/ directory.
+// To populate the database, run seeds.sql using the Supabase SQL Editor.
+
 export function getProfile() {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.PROFILE);
@@ -42,6 +45,7 @@ export function getLinks() {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.LINKS);
     if (!raw) {
+      // Return empty array when localStorage is empty (Supabase is the source of truth)
       return [];
     }
     const parsed = JSON.parse(raw);

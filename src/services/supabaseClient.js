@@ -63,7 +63,7 @@ export async function syncLinkToRemote(link) {
         category: link.category,
         featured: link.featured,
         clicks: link.clicks,
-        order: link.order,
+        display_order: link.order,
         active: link.active
       });
 
