@@ -13,7 +13,8 @@ import {
   moveLink,
   toggleFeatured,
   incrementClicks,
-  saveLinks
+  saveLinks,
+  INITIAL_LINKS
 } from './storage.js';
 import { fetchLinkPreview } from './services/linkPreview.js';
 import { getVisitorLocation, recordClickEvent, getGeoStats } from './services/geoAnalytics.js';
@@ -389,6 +390,14 @@ export function renderPublicLinksGrid() {
  */
 export function renderGeoAnalytics() {
   const stats = getGeoStats();
+  
+  // Fix 1: Display current visitor location in ticker
+  if (stats.currentVisitor && elements.statVisitorGeo) {
+    elements.statVisitorGeo.textContent = `${stats.currentVisitor.city}, ${stats.currentVisitor.country}`;
+  } else if (elements.statVisitorGeo && !stats.currentVisitor) {
+    elements.statVisitorGeo.textContent = 'Location Unavailable';
+  }
+  
   if (elements.geoTotalClicks) {
     elements.geoTotalClicks.textContent = stats.totalTracked;
   }
@@ -610,20 +619,34 @@ export function handleAdminAction({ action, linkId }) {
     case 'up':
       moveLink(linkId, 'up');
       state.links = getLinks();
+      // Fix 2: Sync reorder to Supabase
+      if (isSupabaseConnected()) {
+        const movedLink = state.links.find(l => l.id === linkId);
+        if (movedLink) syncLinkToRemote(movedLink);
+      }
       refreshUI();
       break;
 
     case 'down':
       moveLink(linkId, 'down');
       state.links = getLinks();
+      // Fix 2: Sync reorder to Supabase
+      if (isSupabaseConnected()) {
+        const movedLink = state.links.find(l => l.id === linkId);
+        if (movedLink) syncLinkToRemote(movedLink);
+      }
       refreshUI();
       break;
 
     case 'star':
       toggleFeatured(linkId);
       state.links = getLinks();
-      refreshUI();
+      // Fix 2: Sync featured toggle to Supabase
       const updated = state.links.find(l => l.id === linkId);
+      if (isSupabaseConnected() && updated) {
+        syncLinkToRemote(updated);
+      }
+      refreshUI();
       showToast(updated?.featured ? 'Link featured!' : 'Link highlight removed');
       break;
 
@@ -679,20 +702,23 @@ export function initPublicView() {
   if (elements.tickerTotalClicks) elements.tickerTotalClicks.textContent = '...';
   if (elements.tickerPlatforms) elements.tickerPlatforms.textContent = '...';
   
-  // Fetch from Supabase first (before rendering)
+  // Fetch from Supabase first (primary source of truth)
   if (isSupabaseConnected()) {
     fetchRemoteLinks().then(remoteData => {
-      if (remoteData && Array.isArray(remoteData)) {
+      if (remoteData && Array.isArray(remoteData) && remoteData.length > 0) {
         // Save to localStorage and update state
         getProfile(); // Ensure profile is initialized
         const savedLinks = saveLinks(remoteData);
         state.links = savedLinks;
-        showToast('Links synced from Supabase', 'info');
       } else {
-        // Supabase fetch failed; use whatever is in localStorage
-        state.links = getLinks();
-        if (state.links.length === 0) {
-          showToast('Could not reach Supabase — showing cached links', 'info');
+        // No links in Supabase, use default initial links
+        const seeds = getLinks(); // returns INITIAL_LINKS when localStorage is empty
+        state.links = seeds;
+        // Fix 3: Seed Supabase with INITIAL_LINKS
+        if (isSupabaseConnected()) {
+          Promise.all(seeds.map(link => syncLinkToRemote(link))).catch(err => {
+            console.error('Error seeding Supabase:', err);
+          });
         }
       }
       attachPublicViewListeners();
@@ -702,9 +728,16 @@ export function initPublicView() {
         renderGeoAnalytics();
       });
     }).catch(err => {
-      // Fallback on error
-      state.links = getLinks();
-      showToast('Could not reach Supabase — showing cached links', 'info');
+      // Error fetching from Supabase - use default links
+      console.error('Supabase fetch error:', err);
+      const seeds = getLinks();
+      state.links = seeds;
+      // Attempt to seed Supabase even on error
+      if (isSupabaseConnected()) {
+        Promise.all(seeds.map(link => syncLinkToRemote(link))).catch(err => {
+          console.error('Error seeding Supabase:', err);
+        });
+      }
       attachPublicViewListeners();
       updateTickerStats();
       renderPublicLinksGrid();
@@ -713,7 +746,8 @@ export function initPublicView() {
       });
     });
   } else {
-    // Supabase not connected; use localStorage
+    // Supabase not connected - use default links
+    console.warn('Supabase not connected');
     state.links = getLinks();
     attachPublicViewListeners();
     updateTickerStats();
@@ -798,21 +832,38 @@ export function initAdminView() {
   if (elements.tickerTotalClicks) elements.tickerTotalClicks.textContent = '...';
   if (elements.tickerPlatforms) elements.tickerPlatforms.textContent = '...';
 
-  // Fetch from Supabase first
+  // Fetch from Supabase (primary source of truth)
   if (isSupabaseConnected()) {
     fetchRemoteLinks().then(remoteData => {
-      if (remoteData && Array.isArray(remoteData)) {
+      if (remoteData && Array.isArray(remoteData) && remoteData.length > 0) {
         const savedLinks = saveLinks(remoteData);
         state.links = savedLinks;
       } else {
-        state.links = getLinks();
+        // No links in Supabase, use default initial links
+        const seeds = getLinks(); // returns INITIAL_LINKS when localStorage is empty
+        state.links = seeds;
+        // Fix 3: Seed Supabase with INITIAL_LINKS
+        if (isSupabaseConnected()) {
+          Promise.all(seeds.map(link => syncLinkToRemote(link))).catch(err => {
+            console.error('Error seeding Supabase:', err);
+          });
+        }
       }
       attachAdminViewListeners();
     }).catch(err => {
-      state.links = getLinks();
+      console.error('Supabase fetch error:', err);
+      const seeds = getLinks();
+      state.links = seeds;
+      // Attempt to seed Supabase even on error
+      if (isSupabaseConnected()) {
+        Promise.all(seeds.map(link => syncLinkToRemote(link))).catch(err => {
+          console.error('Error seeding Supabase:', err);
+        });
+      }
       attachAdminViewListeners();
     });
   } else {
+    // Supabase not connected - use default links
     state.links = getLinks();
     attachAdminViewListeners();
   }
