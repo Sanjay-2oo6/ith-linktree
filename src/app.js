@@ -18,8 +18,8 @@ import {
 import { fetchLinkPreview } from './services/linkPreview.js';
 import { getVisitorLocation, recordClickEvent, getGeoStats } from './services/geoAnalytics.js';
 import { getSupabaseUrl, setSupabaseUrl } from './config.js';
-import { isSupabaseConnected, syncLinkToRemote, deleteRemoteLink, fetchRemoteLinks, fetchLiveStats, insertClickEvent } from './services/supabaseClient.js';
-import { isAuthenticated, getCurrentAdmin, logout, logAuditEvent } from './services/auth.js';
+import { isSupabaseConnected, syncLinkToRemote, syncLinksToRemote, deleteRemoteLink, fetchRemoteLinks, fetchLiveStats, insertClickEvent } from './services/supabaseClient.js';
+import { isAuthenticated, getCurrentAdmin, logout } from './services/auth.js';
 import { createLoginPage, attachLoginHandlers } from './ui/loginPage.js';
 import { buildAdminHTML, attachAdminEventListeners } from './ui/adminDashboard.js';
 
@@ -373,10 +373,6 @@ export function renderPublicLinksGrid() {
         renderGeoAnalytics();
       });
 
-      if (isSupabaseConnected()) {
-        syncLinkToRemote(link);
-      }
-
       renderAdminLinksList();
     });
 
@@ -556,10 +552,6 @@ export async function handleAdminFormSubmit() {
     }
     
     state.links = getLinks();
-    logAuditEvent('UPDATE', {
-      linkId: editId,
-      changes: { title, url, featured }
-    });
     showToast(`Updated "${title}" successfully!`);
     resetAdminForm();
   } else {
@@ -578,10 +570,6 @@ export async function handleAdminFormSubmit() {
     }
     
     state.links = getLinks();
-    logAuditEvent('CREATE', {
-      linkId: newLink.id,
-      changes: { title, url, featured }
-    });
     showToast(`Added "${newLink.title}" successfully!`);
     resetAdminForm();
   }
@@ -643,13 +631,10 @@ export async function handleAdminAction({ action, linkId }) {
       
       // Sync all affected links to Supabase
       if (isSupabaseConnected()) {
-        const movedLink = movedLinks.find(l => l.id === linkId);
-        if (movedLink) {
-          const success = await syncLinkToRemote(movedLink);
-          if (!success) {
-            showToast('Failed to sync reorder to Supabase', 'error');
-            break;
-          }
+        const success = await syncLinksToRemote(movedLinks);
+        if (!success) {
+          showToast('Failed to sync reorder to Supabase', 'error');
+          break;
         }
       }
       refreshUI();
@@ -662,13 +647,10 @@ export async function handleAdminAction({ action, linkId }) {
       
       // Sync all affected links to Supabase
       if (isSupabaseConnected()) {
-        const movedLink = movedLinks.find(l => l.id === linkId);
-        if (movedLink) {
-          const success = await syncLinkToRemote(movedLink);
-          if (!success) {
-            showToast('Failed to sync reorder to Supabase', 'error');
-            break;
-          }
+        const success = await syncLinksToRemote(movedLinks);
+        if (!success) {
+          showToast('Failed to sync reorder to Supabase', 'error');
+          break;
         }
       }
       refreshUI();
@@ -718,10 +700,6 @@ export async function handleAdminAction({ action, linkId }) {
           // Then delete from localStorage
           deleteLink(linkId);
           state.links = getLinks();
-          logAuditEvent('DELETE', {
-            linkId,
-            changes: { title: targetTitle }
-          });
           if (state.editingLinkId === linkId) {
             resetAdminForm();
           }

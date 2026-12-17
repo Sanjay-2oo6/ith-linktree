@@ -59,7 +59,6 @@ async function runApiTests() {
 
   // 3. Supabase Client
   console.log('\n--- 3. Testing Supabase Configuration ---');
-  assert(Boolean(API_KEYS.SUPABASE_PUBLISHABLE_KEY), 'Supabase publishable key configured');
   assert(!isSupabaseConnected(), 'Supabase is initially in local sync mode (awaiting project URL)');
 
   setSupabaseUrl('https://example-project.supabase.co');

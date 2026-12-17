@@ -1,23 +1,13 @@
 /**
  * Authentication Service
- * Handles login, logout, and authentication verification
+ *
+ * The password is checked inside the database by the `admin_login` function
+ * (migrations/004_secure_admin_rpc.sql). The browser never sees password hashes;
+ * it only receives a random session token, which the admin write functions verify.
  */
 
-import { createClient } from '@supabase/supabase-js';
-import { verifyPassword } from './passwordHash.js';
-import { createToken, setToken, clearToken, verifyToken, getToken } from './jwtService.js';
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-
-let supabaseClient = null;
-
-function getSupabase() {
-  if (!supabaseClient) {
-    supabaseClient = createClient(supabaseUrl, supabaseAnonKey);
-  }
-  return supabaseClient;
-}
+import { getSupabase } from './supabaseClient.js';
+import { createToken, setToken, clearToken, verifyToken, getToken, getSessionToken } from './jwtService.js';
 
 /**
  * Login with email and password
@@ -32,42 +22,22 @@ export async function login(email, password) {
     }
 
     const client = getSupabase();
-
-    // Query admin_users table
-    const { data: adminUser, error: queryError } = await client
-      .from('admin_users')
-      .select('id, email, password_hash')
-      .eq('email', email)
-      .single();
-
-    if (queryError) {
-      console.error('Query error:', queryError);
-      return { success: false, error: 'Invalid email or password' };
+    if (!client) {
+      return { success: false, error: 'Authentication service unavailable' };
     }
-    
-    if (!adminUser) {
-      console.error('No user found with email:', email);
+
+    const { data, error } = await client.rpc('admin_login', {
+      p_email: email,
+      p_password: password
+    });
+
+    if (error || !data?.token) {
+      if (error && error.code !== '28P01') console.error('Login error:', error.message);
       return { success: false, error: 'Invalid email or password' };
     }
 
-    // Verify password
-    const passwordMatch = await verifyPassword(password, adminUser.password_hash);
-    if (!passwordMatch) {
-      return { success: false, error: 'Invalid email or password' };
-    }
-
-    // Create token
-    const token = createToken(adminUser.id, adminUser.email);
-
-    // Store token
+    const token = createToken(data);
     setToken(token);
-
-    // Update last_login
-    await client
-      .from('admin_users')
-      .update({ last_login: new Date().toISOString() })
-      .eq('id', adminUser.id);
-
     return { success: true, token };
   } catch (error) {
     console.error('Login error:', error);
@@ -76,15 +46,22 @@ export async function login(email, password) {
 }
 
 /**
- * Logout current admin
+ * Logout current admin (ends the session in the database too)
  */
 export function logout() {
+  const sessionToken = getSessionToken();
   clearToken();
+
+  const client = getSupabase();
+  if (client && sessionToken) {
+    client.rpc('admin_logout', { p_token: sessionToken }).then(() => {}, () => {});
+  }
   return { success: true };
 }
 
 /**
- * Check if user is authenticated
+ * Check if user is authenticated (client-side check for showing the admin UI;
+ * the database re-checks the session on every write)
  * @returns {boolean} True if authenticated
  */
 export function isAuthenticated() {
@@ -99,7 +76,7 @@ export function isAuthenticated() {
 export function getCurrentAdmin() {
   const token = getToken();
   const payload = verifyToken(token);
-  
+
   if (!payload) {
     return null;
   }
@@ -109,31 +86,4 @@ export function getCurrentAdmin() {
     email: payload.email,
     expiresAt: new Date(payload.exp * 1000)
   };
-}
-
-/**
- * Log admin action to audit trail
- * @param {string} action - Action type (CREATE, UPDATE, DELETE)
- * @param {object} details - Action details
- */
-export async function logAuditEvent(action, details) {
-  try {
-    const admin = getCurrentAdmin();
-    if (!admin) return;
-
-    const client = getSupabase();
-
-    await client
-      .from('audit_logs')
-      .insert({
-        admin_id: admin.adminId,
-        action,
-        link_id: details.linkId || null,
-        changes: details.changes || null,
-        timestamp: new Date().toISOString(),
-        user_agent: typeof navigator !== 'undefined' ? navigator.userAgent : null
-      });
-  } catch (error) {
-    console.error('Audit logging error:', error);
-  }
 }

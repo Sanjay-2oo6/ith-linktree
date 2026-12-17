@@ -3,3 +3,7 @@ node_modules
 .DS_Store
 test-*.js
 README.md
+.env
+.env.*
+!.env.example
+supabase/.temp

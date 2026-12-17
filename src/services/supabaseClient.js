@@ -1,20 +1,20 @@
 /**
  * Supabase Client & Cloud Synchronization
+ *
+ * Reads of `links` go straight to the table (public read).
+ * Every write goes through database functions (migrations/004_secure_admin_rpc.sql):
+ * admin writes need the session token from login, clicks and stats are public.
  */
 
 import { createClient } from '@supabase/supabase-js';
-import { API_KEYS } from '../config.js';
+import { getSessionToken, clearToken } from './jwtService.js';
 
 let supabaseClient = null;
 
 export function getSupabase() {
   const url = import.meta.env.VITE_SUPABASE_URL;
   const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-  
-  console.log('🔧 getSupabase called');
-  console.log('   URL:', url?.substring(0, 30) + '...' || '❌ missing');
-  console.log('   Key:', anonKey?.substring(0, 20) + '...' || '❌ missing');
-  
+
   if (!url || !anonKey) {
     console.error('❌ Supabase credentials missing');
     return null;
@@ -22,9 +22,7 @@ export function getSupabase() {
 
   if (!supabaseClient) {
     try {
-      console.log('📦 Creating Supabase client with createClient()...');
       supabaseClient = createClient(url, anonKey);
-      console.log('✅ Supabase client created successfully');
     } catch (e) {
       console.error('❌ Failed to create Supabase client:', e.message);
       return null;
@@ -41,73 +39,99 @@ export function isSupabaseConnected() {
 
 export async function fetchRemoteLinks() {
   const client = getSupabase();
-  if (!client) {
-    console.error('❌ Supabase client is NULL - connection failed');
-    return null;
-  }
+  if (!client) return null;
 
   try {
-    console.log('🔄 Fetching links from Supabase (no filters)...');
     const { data, error } = await client
       .from('links')
       .select('*')
       .order('display_order', { ascending: true });
 
     if (error) {
-      console.error('❌ Supabase fetch error:', error.message, error.code, error.details);
+      console.error('❌ Supabase fetch error:', error.message);
       return null;
     }
-    
-    console.log('✅ Fetched', data?.length || 0, 'links:', data);
-    
-    // Filter for active=true in JavaScript if needed
-    const activeLinks = data?.filter(link => link.active === true) || [];
-    console.log('✅ Active links after JS filter:', activeLinks.length);
-    
-    return activeLinks;
+
+    return data?.filter(link => link.active === true) || [];
   } catch (err) {
-    console.error('❌ Supabase remote query failed:', err.message, err);
+    console.error('❌ Supabase remote query failed:', err.message);
     return null;
   }
 }
 
-export async function syncLinkToRemote(link) {
+/**
+ * The database rejected the admin session (expired, logged out elsewhere):
+ * drop the local token so the next admin action shows the login page.
+ */
+function handleAdminError(error) {
+  if (error?.code === '42501' || /not authorized/i.test(error?.message || '')) {
+    console.warn('⚠️ Admin session expired, please log in again');
+    clearToken();
+  } else {
+    console.error('❌ Supabase admin write error:', error?.code, error?.message);
+  }
+}
+
+function toRow(link) {
+  return {
+    id: link.id,
+    title: link.title,
+    url: link.url,
+    platform: link.platform,
+    icon: link.icon,
+    category: link.category,
+    featured: Boolean(link.featured),
+    display_order: link.order ?? link.display_order ?? 0,
+    active: link.active !== false
+  };
+}
+
+/**
+ * Create or update several links in one call (admin only)
+ */
+export async function syncLinksToRemote(links) {
   const client = getSupabase();
-  if (!client) return false;
+  const token = getSessionToken();
+  if (!client || !token || !links?.length) return false;
 
   try {
-    const { error } = await client
-      .from('links')
-      .upsert({
-        id: link.id,
-        title: link.title,
-        url: link.url,
-        platform: link.platform,
-        icon: link.icon,
-        category: link.category,
-        featured: link.featured,
-        clicks: link.clicks,
-        display_order: link.order,
-        active: link.active
-      });
-
+    const { error } = await client.rpc('admin_upsert_links', {
+      p_token: token,
+      p_links: links.map(toRow)
+    });
     if (error) {
-      console.warn('Supabase upsert error:', error.message);
+      handleAdminError(error);
       return false;
     }
     return true;
   } catch (e) {
+    console.error('❌ Sync exception:', e.message);
     return false;
   }
 }
 
+/**
+ * Create or update one link (admin only)
+ */
+export function syncLinkToRemote(link) {
+  return syncLinksToRemote(link ? [link] : []);
+}
+
+/**
+ * Delete a link (admin only)
+ */
 export async function deleteRemoteLink(id) {
   const client = getSupabase();
-  if (!client) return false;
+  const token = getSessionToken();
+  if (!client || !token) return false;
 
   try {
-    const { error } = await client.from('links').delete().eq('id', id);
-    return !error;
+    const { error } = await client.rpc('admin_delete_link', { p_token: token, p_id: id });
+    if (error) {
+      handleAdminError(error);
+      return false;
+    }
+    return true;
   } catch (e) {
     return false;
   }
@@ -118,44 +142,15 @@ export async function fetchLiveStats() {
   if (!client) return null;
 
   try {
-    // Count active links
-    const { count: activeLinkCount, error: activeError } = await client
-      .from('links')
-      .select('*', { count: 'exact', head: true })
-      .eq('active', true);
-
-    if (activeError) {
-      console.warn('Failed to fetch active links count:', activeError.message);
+    const { data, error } = await client.rpc('public_stats');
+    if (error || !data) {
+      console.warn('Failed to fetch live stats:', error?.message);
       return null;
     }
-
-    // Count total clicks from link_clicks table
-    const { count: totalClicksCount, error: clicksError } = await client
-      .from('link_clicks')
-      .select('*', { count: 'exact', head: true });
-
-    if (clicksError) {
-      console.warn('Failed to fetch total clicks:', clicksError.message);
-      return null;
-    }
-
-    // Count distinct platforms
-    const { data: platformsData, error: platformsError } = await client
-      .from('links')
-      .select('platform')
-      .eq('active', true);
-
-    if (platformsError) {
-      console.warn('Failed to fetch platforms:', platformsError.message);
-      return null;
-    }
-
-    const uniquePlatforms = new Set(platformsData?.map(p => p.platform) || []).size;
-
     return {
-      activeLinks: activeLinkCount || 0,
-      totalClicks: totalClicksCount || 0,
-      platformCount: uniquePlatforms
+      activeLinks: data.activeLinks || 0,
+      totalClicks: data.totalClicks || 0,
+      platformCount: data.platformCount || 0
     };
   } catch (err) {
     console.warn('fetchLiveStats error:', err.message);
@@ -163,20 +158,22 @@ export async function fetchLiveStats() {
   }
 }
 
+/**
+ * Record a visitor click: adds a click event and bumps the link's click count
+ */
 export async function insertClickEvent(linkId, country, city) {
   const client = getSupabase();
   if (!client) return false;
 
   try {
-    const { error } = await client.from('link_clicks').insert({
-      link_id: linkId,
-      country: country || 'Unknown',
-      city: city || 'Unknown',
-      timestamp: new Date().toISOString()
+    const { error } = await client.rpc('record_link_click', {
+      p_link_id: linkId,
+      p_country: country || 'Unknown',
+      p_city: city || 'Unknown'
     });
 
     if (error) {
-      console.warn('Failed to insert click event:', error.message);
+      console.warn('Failed to record click:', error.message);
       return false;
     }
     return true;

@@ -4,8 +4,7 @@
 
 export const API_KEYS = {
   LINK_PREVIEW: 'cd9bed6d9c4e22e5e3ea83b7c4554842',
-  IP_GEOLOCATION: 'c818bbbba1954f2fba08acf5bc644f41',
-  SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_aAzZVe05dzPDhcYazkO_5g_FydypNDh'
+  IP_GEOLOCATION: 'c818bbbba1954f2fba08acf5bc644f41'
 };
 
 const STORAGE_KEYS = {

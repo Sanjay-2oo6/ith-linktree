@@ -1,45 +1,39 @@
 /**
- * JWT Token Service
- * Manages JWT token creation and verification
+ * Admin Session Token Service
+ *
+ * Stored token format: `<base64 JSON payload>.<session token>`
+ *   - payload: { adminId, email, exp } — used by the UI to decide whether to
+ *     show the admin view. It is not trusted for anything else.
+ *   - session token: random value issued by the database `admin_login`
+ *     function; the database checks it on every admin write.
  */
 
-import { createClient } from '@supabase/supabase-js';
-
-const TOKEN_EXPIRY_HOURS = 24;
+const STORAGE_KEY = 'admin_token';
 
 /**
- * Create a JWT token for admin session
- * @param {string} adminId - Admin user ID
- * @param {string} email - Admin email
- * @returns {string} JWT token
+ * Build the stored token from an `admin_login` result
+ * @param {{token: string, admin_id: string, email: string, expires_at: string}} session
+ * @returns {string} Token to store
  */
-export function createToken(adminId, email) {
-  if (!adminId || !email) {
-    throw new Error('adminId and email required');
+export function createToken(session) {
+  if (!session?.token || !session?.admin_id || !session?.email) {
+    throw new Error('Invalid session');
   }
 
-  // Create a simple JWT-like token structure
-  // In production, use a proper JWT library
+  const expiresMs = Date.parse(session.expires_at);
   const payload = {
-    adminId,
-    email,
-    iat: Math.floor(Date.now() / 1000),
-    exp: Math.floor(Date.now() / 1000) + (TOKEN_EXPIRY_HOURS * 3600)
+    adminId: session.admin_id,
+    email: session.email,
+    exp: Math.floor((Number.isFinite(expiresMs) ? expiresMs : Date.now() + 24 * 3600 * 1000) / 1000)
   };
 
-  // Base64 encode the payload
-  const tokenData = btoa(JSON.stringify(payload));
-  
-  // Create a simple signature (in production, use proper HMAC)
-  const signature = btoa(`${adminId}:${Date.now()}`);
-  
-  return `${tokenData}.${signature}`;
+  return `${btoa(JSON.stringify(payload))}.${session.token}`;
 }
 
 /**
- * Verify a JWT token
+ * Decode a stored token and check it has not expired
  * @param {string} token - Token to verify
- * @returns {object|null} Decoded token if valid, null if invalid
+ * @returns {object|null} Payload if usable, null otherwise
  */
 export function verifyToken(token) {
   try {
@@ -48,27 +42,24 @@ export function verifyToken(token) {
     }
 
     const parts = token.split('.');
-    if (parts.length !== 2) {
+    if (parts.length !== 2 || !parts[1]) {
       return null;
     }
 
     const payload = JSON.parse(atob(parts[0]));
-
-    // Check expiration
     const now = Math.floor(Date.now() / 1000);
-    if (payload.exp < now) {
-      return null; // Token expired
+    if (!payload.exp || payload.exp < now) {
+      return null;
     }
 
     return payload;
   } catch (error) {
-    console.error('Token verification error:', error);
     return null;
   }
 }
 
 /**
- * Get token from session storage
+ * Get stored token
  * @returns {string|null} Token or null
  */
 export function getToken() {
@@ -76,10 +67,20 @@ export function getToken() {
     if (typeof sessionStorage === 'undefined') {
       return null;
     }
-    return sessionStorage.getItem('admin_token');
+    return sessionStorage.getItem(STORAGE_KEY);
   } catch (error) {
     return null;
   }
+}
+
+/**
+ * Get the database session token (sent with admin writes)
+ * @returns {string|null}
+ */
+export function getSessionToken() {
+  const token = getToken();
+  if (!verifyToken(token)) return null;
+  return token.split('.')[1];
 }
 
 /**
@@ -89,7 +90,7 @@ export function getToken() {
 export function setToken(token) {
   try {
     if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.setItem('admin_token', token);
+      sessionStorage.setItem(STORAGE_KEY, token);
     }
   } catch (error) {
     console.error('Token storage error:', error);
@@ -102,7 +103,7 @@ export function setToken(token) {
 export function clearToken() {
   try {
     if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.removeItem('admin_token');
+      sessionStorage.removeItem(STORAGE_KEY);
     }
   } catch (error) {
     console.error('Token clear error:', error);
@@ -114,6 +115,5 @@ export function clearToken() {
  * @returns {boolean} True if valid token exists
  */
 export function isTokenValid() {
-  const token = getToken();
-  return verifyToken(token) !== null;
+  return verifyToken(getToken()) !== null;
 }
