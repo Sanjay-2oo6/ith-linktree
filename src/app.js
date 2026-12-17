@@ -294,6 +294,32 @@ export function getFilteredLinks() {
 /**
  * Render Public Hub Link Cards Grid
  */
+async function copyToClipboard(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) {
+    // fall through to the textarea fallback
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch (e) {
+    return false;
+  }
+}
+
 export function renderPublicLinksGrid() {
   if (!elements.linksGrid || !elements.noResultsBox) return;
 
@@ -335,6 +361,9 @@ export function renderPublicLinksGrid() {
           </div>
           <div class="link-pills-row">
             <span class="platform-pill">${link.platform}</span>
+            <button type="button" class="copy-link-btn" aria-label="Copy ${link.platform} link" title="Copy link">
+              <i class="fa-regular fa-copy"></i>
+            </button>
             <span class="clicks-pill" id="card-clicks-${link.id}">
               <i class="fa-solid fa-arrow-pointer"></i> ${(link.clicks || 0).toLocaleString()}
             </span>
@@ -342,10 +371,6 @@ export function renderPublicLinksGrid() {
         </div>
         <div class="link-card-content">
           <h3 class="link-card-title">${link.title}</h3>
-          <span class="link-card-url">
-            <i class="fa-solid fa-link" style="font-size: 0.75rem;"></i>
-            ${link.url}
-          </span>
         </div>
       </div>
       <div class="link-card-footer">
@@ -357,6 +382,26 @@ export function renderPublicLinksGrid() {
         </span>
       </div>
     `;
+
+    const copyBtn = card.querySelector('.copy-link-btn');
+    copyBtn.addEventListener('click', async (e) => {
+      // Copy only: don't open the link or count a click
+      e.preventDefault();
+      e.stopPropagation();
+      const text = link.url.replace(/^mailto:/i, '');
+      const copied = await copyToClipboard(text);
+      if (copied) {
+        showToast(`${link.platform} link copied`);
+        copyBtn.classList.add('is-copied');
+        copyBtn.innerHTML = '<i class="fa-solid fa-check"></i>';
+        setTimeout(() => {
+          copyBtn.classList.remove('is-copied');
+          copyBtn.innerHTML = '<i class="fa-regular fa-copy"></i>';
+        }, 1500);
+      } else {
+        showToast('Could not copy link', 'error');
+      }
+    });
 
     card.addEventListener('click', (e) => {
       const updatedClicks = incrementClicks(link.id);

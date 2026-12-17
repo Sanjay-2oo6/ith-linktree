@@ -1499,6 +1499,37 @@ body {
   text-transform: uppercase;
 }
 
+.copy-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.6rem;
+  padding: 0;
+  font-size: 0.8rem;
+  color: var(--dark-black);
+  background-color: #FFFFFF;
+  border: 2px solid var(--dark-black);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+.copy-link-btn:hover,
+.copy-link-btn:focus-visible {
+  background-color: var(--accent-yellow);
+  outline: none;
+}
+
+.copy-link-btn:active {
+  transform: scale(0.92);
+}
+
+.copy-link-btn.is-copied {
+  background-color: #22C55E;
+  color: #FFFFFF;
+}
+
 .clicks-pill {
   font-family: var(--font-mono);
   font-size: 0.7rem;
